@@ -7,10 +7,12 @@ from pathlib import Path
 import re
 import sys
 
-from manager_variants import manager_source_package
+from manager_variants import manager_source_package, SUKISU_NOVA_PACKAGE
 
 MARKER = 'GKI_SUKISU_KPM_AUTHORIZATION_V1'
 ENTRY = 'fun KpmScreen(bottomInnerPadding: Dp = 0.dp) {\n'
+NOVA_NAVIGATOR_ENTRY = 'fun KpmScreen(navigator: Navigator, bottomInnerPadding: Dp = 0.dp) {\n'
+NOVA_NAVIGATOR_IMPORT = 'import com.sukisu.nova.ui.navigation3.Navigator\n'
 AUTHORIZATION = '''try {{
     {namespace}.Natives.isManager &&
         {namespace}.Natives.isFullFeatured() &&
@@ -58,13 +60,22 @@ def read_source(root: Path, relative: str) -> tuple[Path, bytes, str, str]:
     return path, raw, text, newline
 
 
-def verify_native_entry(text: str, namespace: str) -> None:
+def native_entry(text: str, namespace: str) -> str:
+    entries = (ENTRY, NOVA_NAVIGATOR_ENTRY) if namespace == SUKISU_NOVA_PACKAGE else (ENTRY,)
+    matches = [entry for entry in entries if entry in text]
+    if (len(matches) != 1 or text.count(matches[0]) != 1
+            or (matches[0] == NOVA_NAVIGATOR_ENTRY and text.count(NOVA_NAVIGATOR_IMPORT) != 1)):
+        raise ValueError('Review changed native SukiSU KPM entry before applying authorization')
+    return matches[0]
+
+
+def verify_native_entry(text: str, namespace: str, entry: str) -> None:
     # Keep the real native Material/Miuix screens, module operations and polling.
     # Refuse a moved entry or work placed before the known first context read.
     expected = (
         'package ' + namespace + '.ui.screen.kpm\n',
         'import kotlinx.coroutines.CancellationException\n',
-        ENTRY + '    val context = LocalContext.current\n',
+        entry + '    val context = LocalContext.current\n',
         '    val scope = rememberCoroutineScope()\n',
         '    val viewModel = viewModel<KpmViewModel>()\n',
         '    LaunchedEffect(lifecycleOwner, viewModel) {\n',
@@ -73,7 +84,7 @@ def verify_native_entry(text: str, namespace: str) -> None:
         'UiMode.Miuix -> KpmMiuix(viewModel, actions, bottomInnerPadding)',
         'UiMode.Material -> KpmMaterial(viewModel, actions, bottomInnerPadding)',
     )
-    if any(text.count(marker) != 1 for marker in expected) or text.count(ENTRY) != 1:
+    if any(text.count(marker) != 1 for marker in expected):
         raise ValueError('Review changed native SukiSU KPM entry before applying authorization')
     if 'kpmAuthorized' in text or MARKER in text:
         raise ValueError('Review an unrecognized native SukiSU KPM authorization guard')
@@ -96,21 +107,22 @@ def configure(source: Path) -> bool:
             or len(re.findall(r'\bfun\s+rootAvailable\s*\(\s*\)\s*:\s*Boolean\b', cli)) != 1):
         raise ValueError('Review changed native SukiSU root availability API')
     path, original, text, newline = read_source(root, java + '/ui/screen/kpm/KpmScreen.kt')
+    entry = native_entry(text, namespace)
     configured = MARKER in text
     if configured:
-        if text.count(MARKER) != 1 or text.count(ENTRY + guard) != 1:
+        if text.count(MARKER) != 1 or text.count(entry + guard) != 1:
             raise ValueError('Review an altered native SukiSU KPM authorization guard')
         baseline = text.replace(guard, '', 1)
     else:
         baseline = text
-    verify_native_entry(baseline, namespace)
-    updated = baseline.replace(ENTRY, ENTRY + guard, 1).replace('\n', newline).encode('utf-8')
+    verify_native_entry(baseline, namespace, entry)
+    updated = baseline.replace(entry, entry + guard, 1).replace('\n', newline).encode('utf-8')
     # This single-file change inserts only the gate. No native theme, command,
     # dialog, root implementation, package identity or ABI is rewritten.
     if not configured and updated.replace(guard.replace('\n', newline).encode('utf-8'), b'', 1) != original:
         raise ValueError('Native SukiSU KPM authorization changed unrelated source bytes')
     outputs = {path: updated} if not configured else {}
-    if namespace == 'com.sukisu.nova':
+    if namespace == SUKISU_NOVA_PACKAGE:
         catalog_path, _, catalog, catalog_newline = read_source(root, java + '/ui/viewmodel/ExtensionsViewModel.kt')
         guarded = NOVA_EXTENSION_LOAD_GUARDED.format(authorization=authorization(namespace, 16))
         if 'import kotlinx.coroutines.CancellationException\n' not in catalog:

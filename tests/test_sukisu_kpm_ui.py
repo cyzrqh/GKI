@@ -145,6 +145,20 @@ android {{
             self.assertIn('}.map(::toItem)', listing)
             self.assertFalse(configure(root))
 
+    def test_nova_navigator_entry_keeps_the_guard_before_the_native_page(self):
+        entry = 'fun KpmScreen(navigator: Navigator, bottomInnerPadding: Dp = 0.dp) {\n'
+        screen = NATIVE_SCREEN.replace(ENTRY, entry, 1).replace(
+            'import kotlinx.coroutines.CancellationException',
+            'import com.sukisu.nova.ui.navigation3.Navigator\nimport kotlinx.coroutines.CancellationException')
+        with tempfile.TemporaryDirectory(prefix='.sukisu-kpm-', dir=ROOT / 'tests') as directory:
+            root = Path(directory)
+            page = self.source(root, screen, namespace=NOVA)
+            before = page.read_text('utf-8')
+            self.assertTrue(configure(root))
+            self.assertEqual(before.replace(entry, entry + authorization_guard(NOVA), 1),
+                             page.read_text('utf-8'))
+            self.assertFalse(configure(root))
+
     def test_unknown_entry_theme_or_authorization_api_requires_review(self):
         for changed in (
             NATIVE_SCREEN.replace(ENTRY, ENTRY + '    startProbe()\n'),

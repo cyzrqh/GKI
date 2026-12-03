@@ -15,6 +15,18 @@
       "file": "kernel/tools/code_generation/preinit_runner/preinit_runner.mk",
       "fixture": "preinit_runner-7b65bde.mk.hex",
       "sha256": "39c3781b4ad2186ad2c11425e5c67a27f484808131f3a941f5572f49a78931eb"
+    },
+    {
+      "commit": "8f80c0678b562177ebd96ac7a5b5310e6a21cb72",
+      "file": "kernel/tools/code_generation/preinit_runner/preinit_runner.mk",
+      "fixture": "preinit_runner-8f80c067.mk.hex",
+      "sha256": "98d509843b302bc0373522e9ca1b47bf0c1c4d4b15c0b5c376ecd1d7cf710ebc"
+    },
+    {
+      "commit": "7752a11d391a24887045e7a6cc3679bc5fa038f7",
+      "file": "kernel/tools/code_generation/preinit_runner/preinit_runner.mk",
+      "fixture": "preinit_runner-7752a11d.mk.hex",
+      "sha256": "86be6735175758bafd98f176a483cde7c0e8952e7cd00b0f1e982c1770812ed6"
     }
   ]
 }

@@ -454,14 +454,23 @@ class BakaKpmPortTests(unittest.TestCase):
             port.verify_bakasu_kpm_port(self.source, self.reference)
 
     def test_updated_official_runner_generator_preserves_output_verification(self):
+        self.verify_official_runner_generator('preinit_runner-7b65bde.mk.hex')
+
+    def test_official_runner_generator_inherits_legacy_clang_target_flags(self):
+        self.verify_official_runner_generator('preinit_runner-8f80c067.mk.hex')
+
+    def test_official_runner_generator_selects_compatible_linker(self):
+        self.verify_official_runner_generator('preinit_runner-7752a11d.mk.hex')
+
+    def verify_official_runner_generator(self, filename):
         self.native_build_inputs()
         name = 'kernel/tools/code_generation/preinit_runner/preinit_runner.mk'
-        fixture = ROOT / 'tests/fixtures/bakasu-native-build/preinit_runner-7b65bde.mk.hex'
+        fixture = ROOT / 'tests/fixtures/bakasu-native-build' / filename
         data = bytes.fromhex(fixture.read_text('ascii'))
         self.assertIn(port.digest(data), port.NATIVE_BUILD_INPUTS[name])
         self.write(name, data)
         self.command('add', name)
-        self.reference = self.commit('official runner headers_install invocation updated')
+        self.reference = self.commit('updated official runner generator')
         self.restore()
         self.native_build_outputs()
         port.verify_bakasu_kpm_port(self.source, self.reference)

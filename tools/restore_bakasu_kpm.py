@@ -42,6 +42,10 @@ NATIVE_BUILD_INPUTS = {
         '39c3781b4ad2186ad2c11425e5c67a27f484808131f3a941f5572f49a78931eb',
         # 57b2db6 adds explicit ELF segment alignment flags.
         'bfce9084ef8bf76e5f92b1ef337f683f5e8dc0800d5f861f5d0c245daa1dec8c',
+        # 8f80c067 inherits Clang target flags when legacy Kbuild omits CLANG_FLAGS.
+        '98d509843b302bc0373522e9ca1b47bf0c1c4d4b15c0b5c376ecd1d7cf710ebc',
+        # 7752a11d also falls back to a linker that accepts -z noseparate-code.
+        '86be6735175758bafd98f176a483cde7c0e8952e7cd00b0f1e982c1770812ed6',
     ),
 }
 NATIVE_BUILD_OUTPUTS = frozenset((

@@ -127,14 +127,16 @@ class OfficialManagerVersionTests(unittest.TestCase):
             self.assertEqual('false', snapshot.git(repository, 'rev-parse', '--is-shallow-repository'))
             self.assertFalse((repository / 'kernel').exists())
 
-    def test_nova_uses_fixed_official_api_without_fetching_git_history(self):
+    def test_nova_retries_the_fixed_official_api_without_fetching_git_history(self):
         reference = self.refs['SukiSU']
         state = {'sukisu': self.state['sukisu']}
-        with mock.patch.object(versions, 'history_count', return_value=1) as count, \
+        interrupted = SourceResolutionError('interrupted response fixture')
+        interrupted.__cause__ = TimeoutError('fixture timeout')
+        with mock.patch.object(versions, 'history_count', side_effect=[interrupted, 1]) as count, \
                 mock.patch.object(versions, 'version_file', side_effect=[SUKI_KBUILD, SUKI_GRADLE]) as contents, \
                 mock.patch.object(versions, 'git') as git:
             result = versions.observe_versions(state, state, self.cache)
-        count.assert_called_once_with(reference, timeout=15)
+        self.assertEqual([mock.call(reference, timeout=15)] * 2, count.call_args_list)
         self.assertEqual([(reference, 'kernel/Kbuild'), (reference, 'manager/build.gradle.kts')],
                          [call.args for call in contents.call_args_list])
         git.assert_not_called()

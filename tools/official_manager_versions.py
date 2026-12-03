@@ -8,10 +8,12 @@ formulas agree. A failed observation is informational and remains unknown.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
 import time
+from urllib.error import HTTPError
 
 from manager_variants import MANAGERS, manager_profile, public_manager_selection
 from prepare_manager_lkm import LkmError, native_version_code
@@ -40,6 +42,18 @@ def _timeout(deadline: float, cap: int) -> int:
 
 def _call(directory: Path, deadline: float, *arguments: str) -> str:
     return git(directory, *NETWORK, *arguments, timeout=_timeout(deadline, 45))
+
+
+def _call_forgejo(request, deadline: float, *arguments, **kwargs):
+    try:
+        return request(*arguments, timeout=_timeout(deadline, 15), **kwargs)
+    except SourceResolutionError as error:
+        cause = error.__cause__ or error.__context__
+        transient = (cause.code in (408, 429, 500, 502, 503, 504) if isinstance(cause, HTTPError)
+                     else isinstance(cause, (HTTPException, OSError, json.JSONDecodeError)))
+        if not transient:
+            raise
+    return request(*arguments, timeout=_timeout(deadline, 15), **kwargs)
 
 
 def _regular(path: Path) -> bool:
@@ -208,30 +222,30 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                       else 'Official source metadata could not be inspected')
             print(f'::warning::{public_manager_selection(variant)} {reference[:12]} {stage}: {reason}', flush=True)
 
-        def git_history(reference: str) -> tuple[Path, int]:
+        def git_history(reference: str, cutoff: float) -> tuple[Path, int]:
             nonlocal repository, repository_checked
             if not repository_checked:
                 repository_checked = True
-                repository = _repository(cache_root, variant, deadline)
+                repository = _repository(cache_root, variant, cutoff)
             if repository is None:
                 raise SnapshotError('Manager history observation unavailable')
             if reference not in git_counts:
                 # Leave time for other fixed refs if this upstream commit is unreachable.
-                git_counts[reference] = _count(repository, reference, min(deadline, time.monotonic() + 60))
+                git_counts[reference] = _count(repository, reference, min(cutoff, time.monotonic() + 60))
             return repository, git_counts[reference]
 
-        def official_count(reference: str) -> int:
+        def official_count(reference: str, cutoff: float) -> int:
             if variant == 'SukiSU':
                 try:
-                    return history_count(reference, timeout=_timeout(deadline, 15))
+                    return _call_forgejo(history_count, cutoff, reference)
                 except SourceResolutionError:
                     pass  # Fall back to Git on the same official host.
-            return git_history(reference)[1]
+            return git_history(reference, cutoff)[1]
 
-        def history(reference: str) -> int:
+        def history(reference: str, cutoff: float) -> int:
             if reference not in counts:
                 try:
-                    counts[reference] = official_count(reference)
+                    counts[reference] = official_count(reference, cutoff)
                 except (SnapshotError, OSError, ValueError) as error:
                     failed(reference, 'full history', error)
                     counts[reference] = None
@@ -239,29 +253,30 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                 raise SnapshotError('Manager full history could not be observed')
             return counts[reference]
 
-        def git_files(reference: str, count: int) -> tuple[str, str]:
-            repo, git_count = git_history(reference)
+        def git_files(reference: str, count: int, cutoff: float) -> tuple[str, str]:
+            repo, git_count = git_history(reference, cutoff)
             if git_count != count:
                 raise SnapshotError('Official manager API and Git history counts disagree')
-            return (_blob(repo, reference, files[0], deadline), _blob(repo, reference, files[1], deadline))
+            return (_blob(repo, reference, files[0], cutoff), _blob(repo, reference, files[1], cutoff))
 
-        def source_version(reference: str, count: int) -> int:
+        def source_version(reference: str, count: int, cutoff: float) -> int:
             if variant == 'SukiSU':
                 try:
-                    kbuild, gradle = (version_file(reference, path, timeout=_timeout(deadline, 15),
-                                                   max_bytes=MAX_BLOB) for path in files)
+                    kbuild, gradle = (_call_forgejo(version_file, cutoff, reference, path, max_bytes=MAX_BLOB)
+                                     for path in files)
                 except SourceResolutionError:
-                    kbuild, gradle = git_files(reference, count)
+                    kbuild, gradle = git_files(reference, count, cutoff)
             else:
-                kbuild, gradle = git_files(reference, count)
+                kbuild, gradle = git_files(reference, count, cutoff)
             return _version(kbuild, gradle, count, variant, cache_root)
 
-        def rows(snapshot: dict | None) -> list[dict]:
+        def rows(snapshot: dict | None, *, current: bool = False) -> list[dict]:
             source = (snapshot or {}).get(variant.lower())
             if source is None:
                 return []
             result = []
             for channel in ('正式版', '测试版'):
+                cutoff = deadline
                 row = {'source': variant, 'channel': channel, 'ref': None, 'commit': None,
                        'version_code': None, 'status': 'unknown'}
                 result.append(row)
@@ -271,15 +286,18 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                         row['status'] = 'unavailable'
                         continue
                     row.update(ref=release['tag'], commit=release['commit'])
+                    if current and variant == 'SukiSU' and release['commit'] != source['head']:
+                        # Keep a separate budget for the current testing version.
+                        cutoff -= BUDGET / 2
                 else:
                     row.update(ref=source['branch'], commit=source['head'])
                 try:
                     reference = row['commit']
-                    count = history(reference)
+                    count = history(reference, cutoff)
                     if channel == '测试版' and variant == 'SukiSU' and source.get('development'):
                         development = source['development']
                         try:
-                            dev_count = history(development['head'])
+                            dev_count = history(development['head'], cutoff)
                         except (SnapshotError, OSError, ValueError):
                             # Without both histories the newer branch cannot
                             # be proven; don't invent a selected latest source.
@@ -290,7 +308,7 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                             row.update(ref=development['branch'], commit=reference)
                     if reference not in versions:
                         try:
-                            versions[reference] = source_version(reference, count)
+                            versions[reference] = source_version(reference, count, cutoff)
                         except (SnapshotError, LkmError, OSError, ValueError) as error:
                             failed(reference, 'native version formula', error)
                             versions[reference] = None
@@ -302,7 +320,7 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
             return result
 
         # Old commits can become unreachable after a force-push.
-        return rows(after_snapshot), rows(before_snapshot)
+        return rows(after_snapshot, current=True), rows(before_snapshot)
 
     # Start every official repository together so one slow host cannot block
     # the others. Each worker owns just its variant's Git cache and source rows.

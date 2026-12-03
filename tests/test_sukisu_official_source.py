@@ -1,4 +1,7 @@
 """Exercise the official host migration across resolver, prebuild and notices."""
+import base64
+import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -37,6 +40,48 @@ class OfficialSukiSourceTests(unittest.TestCase):
         request = opener.open.call_args.args[0]
         self.assertEqual(official.API + '/git/commits/main', request.full_url)
         self.assertIsNone(request.get_header('Authorization'))
+
+    def test_history_count_checks_the_pinned_commit_and_total_header(self):
+        resource = '/commits?sha=' + MAIN + '&limit=1'
+        response = self.response(resource, [{'sha': MAIN}])
+        response.headers = {'X-Total-Count': '4062'}
+        opener = MagicMock()
+        opener.open.return_value = response
+        with patch.object(official, 'build_opener', return_value=opener):
+            self.assertEqual(4062, official.history_count(MAIN, timeout=15))
+            self.assertEqual(15, opener.open.call_args.kwargs['timeout'])
+            response.headers = {}
+            with self.assertRaises(sources.SourceResolutionError):
+                official.history_count(MAIN, timeout=15)
+            response.headers = {'X-Total-Count': '4062'}
+            response.read.return_value = json.dumps([{'sha': DEV}]).encode()
+            with self.assertRaises(sources.SourceResolutionError):
+                official.history_count(MAIN, timeout=15)
+
+    def test_version_file_checks_the_fixed_ref_and_git_blob_contents(self):
+        path = 'kernel/Kbuild'
+        resource = '/contents/' + path + '?ref=' + MAIN
+        content = b'VERSION_BASE := 30000\n'
+        blob = f'blob {len(content)}\0'.encode() + content
+        document = {'url': official.API + resource, 'path': path, 'type': 'file',
+                    'encoding': 'base64', 'size': len(content), 'sha': hashlib.sha1(blob).hexdigest(),
+                    'content': base64.b64encode(content).decode()}
+        with patch.object(official, '_request', return_value=(document, None)):
+            self.assertEqual(content.decode(), official.version_file(MAIN, path, timeout=15, max_bytes=100))
+            with self.assertRaises(sources.SourceResolutionError):
+                official.version_file(DEV, path, timeout=15, max_bytes=100)
+            document['sha'] = '0' * 40
+            with self.assertRaises(sources.SourceResolutionError):
+                official.version_file(MAIN, path, timeout=15, max_bytes=100)
+
+    def test_incomplete_official_response_uses_the_source_lookup_error(self):
+        response = self.response('/commits?sha=' + MAIN + '&limit=1', [])
+        response.read.side_effect = IncompleteRead(b'[')
+        opener = MagicMock()
+        opener.open.return_value = response
+        with patch.object(official, 'build_opener', return_value=opener):
+            with self.assertRaises(sources.SourceResolutionError):
+                official.history_count(MAIN, timeout=15)
 
     def test_main_dev_and_formal_channels_use_the_new_official_sources(self):
         def api(resource, **kwargs):

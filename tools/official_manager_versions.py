@@ -7,6 +7,7 @@ formulas agree. A failed observation is informational and remains unknown.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
@@ -14,8 +15,9 @@ import time
 
 from manager_variants import MANAGERS, manager_profile, public_manager_selection
 from prepare_manager_lkm import LkmError, native_version_code
-from resolve_build_sources import source_repository_url
+from resolve_build_sources import SourceResolutionError, source_repository_url
 from snapshot_ksu_source import SnapshotError, git, temporary_directory
+from sukisu_official_source import history_count, version_file
 
 
 SHA = re.compile(r'[0-9a-f]{40}\Z')
@@ -29,11 +31,15 @@ NETWORK = ('-c', 'http.version=HTTP/1.1', '-c', 'http.lowSpeedLimit=1024',
            '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=')
 
 
-def _call(directory: Path, deadline: float, *arguments: str) -> str:
+def _timeout(deadline: float, cap: int) -> int:
     remaining = int(deadline - time.monotonic())
     if remaining < 1:
         raise SnapshotError('Manager version observation exhausted its time budget')
-    return git(directory, *NETWORK, *arguments, timeout=min(45, remaining))
+    return min(cap, remaining)
+
+
+def _call(directory: Path, deadline: float, *arguments: str) -> str:
+    return git(directory, *NETWORK, *arguments, timeout=_timeout(deadline, 45))
 
 
 def _regular(path: Path) -> bool:
@@ -41,13 +47,17 @@ def _regular(path: Path) -> bool:
             and path.is_file())
 
 
-def _repository(root: Path, variant: str, deadline: float) -> Path:
-    # The cache is only an object/history accelerator, never executable Git
-    # configuration. Reinstall its entire known public config before using it.
+def _prepare_cache_root(root: Path) -> None:
     for path in (root, *root.parents):
         if path.is_symlink() or getattr(path, 'is_junction', lambda: False)():
             raise SnapshotError('Linked manager history cache is not permitted')
     root.mkdir(parents=True, exist_ok=True)
+
+
+def _repository(root: Path, variant: str, deadline: float) -> Path:
+    # The cache is only an object/history accelerator, never executable Git
+    # configuration. Reinstall its entire known public config before using it.
+    _prepare_cache_root(root)
     repository = manager_profile(variant)['repository']
     target = root / (variant + '.git')
     identity = {'schema_version': 1, 'repository': repository}
@@ -167,12 +177,11 @@ def _gradle_version(text: str, count: int, variant: str) -> int:
     return int(formula[1]) * 10000 + count + offset
 
 
-def _version(repository: Path, reference: str, count: int, variant: str, deadline: float) -> int:
-    kbuild = _blob(repository, reference, 'kernel/Kbuild', deadline)
-    gradle = _blob(repository, reference, 'manager/build.gradle.kts', deadline)
-    with temporary_directory(repository.parent, '.manager-formula-') as source:
+def _version(kbuild: str, gradle: str, count: int, variant: str, cache_root: Path) -> int:
+    _prepare_cache_root(cache_root)
+    with temporary_directory(cache_root, '.manager-formula-') as source:
         (source / 'kernel').mkdir()
-        (source / 'kernel/Kbuild').write_text(kbuild, encoding='utf-8')
+        (source / 'kernel/Kbuild').write_text(kbuild, encoding='utf-8', newline='\n')
         kernel_version = native_version_code(source, count, variant=variant)
     manager_version = _gradle_version(gradle, count, variant)
     if manager_version != kernel_version or not 1 <= manager_version <= 2100000000:
@@ -184,44 +193,74 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                      cache_root: Path) -> dict:
     """Return four source-derived channels per provided snapshot, never APK claims."""
     deadline = time.monotonic() + BUDGET
-    repositories: dict[str, Path | None] = {}
-    counts: dict[tuple[str, str], int | None] = {}
-    versions: dict[tuple[str, str], int | None] = {}
+    cache_root = Path(cache_root).absolute()
+    files = ('kernel/Kbuild', 'manager/build.gradle.kts')
 
-    def failed(variant: str, reference: str, stage: str, error: Exception) -> None:
-        reason = (str(error) if isinstance(error, (SnapshotError, LkmError))
-                  else 'Official source metadata could not be inspected')
-        print(f'::warning::{public_manager_selection(variant)} {reference[:12]} {stage}: {reason}', flush=True)
+    def manager_rows(variant: str) -> tuple[list[dict], list[dict]]:
+        repository = None
+        repository_checked = False
+        git_counts: dict[str, int] = {}
+        counts: dict[str, int | None] = {}
+        versions: dict[str, int | None] = {}
 
-    def history(variant: str, reference: str) -> int:
-        key = variant, reference
-        if variant not in repositories:
-            try:
-                repositories[variant] = _repository(Path(cache_root).absolute(), variant, deadline)
-            except (SnapshotError, OSError, ValueError) as error:
-                failed(variant, reference, 'history cache', error)
-                repositories[variant] = None
-        repository = repositories[variant]
-        if repository is None:
-            raise SnapshotError('Manager history observation unavailable')
-        if key not in counts:
-            try:
-                counts[key] = _count(repository, reference, deadline)
-            except (SnapshotError, OSError, ValueError) as error:
-                failed(variant, reference, 'full history', error)
-                counts[key] = None
-        if counts[key] is None:
-            raise SnapshotError('Manager full history could not be observed')
-        return counts[key]
+        def failed(reference: str, stage: str, error: Exception) -> None:
+            reason = (str(error) if isinstance(error, (SnapshotError, LkmError))
+                      else 'Official source metadata could not be inspected')
+            print(f'::warning::{public_manager_selection(variant)} {reference[:12]} {stage}: {reason}', flush=True)
 
-    def rows(snapshot: dict | None) -> list[dict]:
-        if snapshot is None:
-            return []
-        result = []
-        for variant in MANAGERS:
-            source = snapshot.get(variant.lower())
+        def git_history(reference: str) -> tuple[Path, int]:
+            nonlocal repository, repository_checked
+            if not repository_checked:
+                repository_checked = True
+                repository = _repository(cache_root, variant, deadline)
+            if repository is None:
+                raise SnapshotError('Manager history observation unavailable')
+            if reference not in git_counts:
+                # Leave time for other fixed refs if this upstream commit is unreachable.
+                git_counts[reference] = _count(repository, reference, min(deadline, time.monotonic() + 60))
+            return repository, git_counts[reference]
+
+        def official_count(reference: str) -> int:
+            if variant == 'SukiSU':
+                try:
+                    return history_count(reference, timeout=_timeout(deadline, 15))
+                except SourceResolutionError:
+                    pass  # Fall back to Git on the same official host.
+            return git_history(reference)[1]
+
+        def history(reference: str) -> int:
+            if reference not in counts:
+                try:
+                    counts[reference] = official_count(reference)
+                except (SnapshotError, OSError, ValueError) as error:
+                    failed(reference, 'full history', error)
+                    counts[reference] = None
+            if counts[reference] is None:
+                raise SnapshotError('Manager full history could not be observed')
+            return counts[reference]
+
+        def git_files(reference: str, count: int) -> tuple[str, str]:
+            repo, git_count = git_history(reference)
+            if git_count != count:
+                raise SnapshotError('Official manager API and Git history counts disagree')
+            return (_blob(repo, reference, files[0], deadline), _blob(repo, reference, files[1], deadline))
+
+        def source_version(reference: str, count: int) -> int:
+            if variant == 'SukiSU':
+                try:
+                    kbuild, gradle = (version_file(reference, path, timeout=_timeout(deadline, 15),
+                                                   max_bytes=MAX_BLOB) for path in files)
+                except SourceResolutionError:
+                    kbuild, gradle = git_files(reference, count)
+            else:
+                kbuild, gradle = git_files(reference, count)
+            return _version(kbuild, gradle, count, variant, cache_root)
+
+        def rows(snapshot: dict | None) -> list[dict]:
+            source = (snapshot or {}).get(variant.lower())
             if source is None:
-                continue
+                return []
+            result = []
             for channel in ('正式版', '测试版'):
                 row = {'source': variant, 'channel': channel, 'ref': None, 'commit': None,
                        'version_code': None, 'status': 'unknown'}
@@ -236,11 +275,11 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                     row.update(ref=source['branch'], commit=source['head'])
                 try:
                     reference = row['commit']
-                    count = history(variant, reference)
+                    count = history(reference)
                     if channel == '测试版' and variant == 'SukiSU' and source.get('development'):
                         development = source['development']
                         try:
-                            dev_count = history(variant, development['head'])
+                            dev_count = history(development['head'])
                         except (SnapshotError, OSError, ValueError):
                             # Without both histories the newer branch cannot
                             # be proven; don't invent a selected latest source.
@@ -249,24 +288,29 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                         if dev_count > count:
                             reference, count = development['head'], dev_count
                             row.update(ref=development['branch'], commit=reference)
-                    key = variant, reference
-                    if key not in versions:
+                    if reference not in versions:
                         try:
-                            versions[key] = _version(repositories[variant], reference, count, variant, deadline)
+                            versions[reference] = source_version(reference, count)
                         except (SnapshotError, LkmError, OSError, ValueError) as error:
-                            failed(variant, reference, 'native version formula', error)
-                            versions[key] = None
-                    if versions[key] is not None:
-                        row.update(version_code=versions[key], status='observed')
+                            failed(reference, 'native version formula', error)
+                            versions[reference] = None
+                    if versions[reference] is not None:
+                        row.update(version_code=versions[reference], status='observed')
                 except (SnapshotError, LkmError, OSError, ValueError):
                     if channel == '测试版' and variant == 'SukiSU' and source.get('development'):
                         row.update(ref=None, commit=None)
-        return result
+            return result
 
-    # Current sources get the network budget first; old unreachable commits
-    # after a force-push must not prevent showing the new official version.
-    after = rows(after_snapshot)
-    before = rows(before_snapshot)
+        # Old commits can become unreachable after a force-push.
+        return rows(after_snapshot), rows(before_snapshot)
+
+    # Start every official repository together so one slow host cannot block
+    # the others. Each worker owns just its variant's Git cache and source rows.
+    after, before = [], []
+    with ThreadPoolExecutor(max_workers=len(MANAGERS)) as executor:
+        for current, previous in executor.map(manager_rows, MANAGERS):
+            after.extend(current)
+            before.extend(previous)
     states = [row['status'] for row in before + after]
     status = ('observed' if 'unknown' not in states else
               'partial' if 'observed' in states else 'not-observed')

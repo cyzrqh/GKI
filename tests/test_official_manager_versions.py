@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from threading import Event
 import unittest
 from unittest import mock
 
@@ -17,7 +18,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import official_manager_versions as versions
 import snapshot_ksu_source as snapshot
 from manager_variants import manager_profile
-from resolve_build_sources import source_repository_url
+from resolve_build_sources import SourceResolutionError, source_repository_url
 
 SUKI_KBUILD = '''VERSION_BASE := 40000
 VERSION_OFFSET := 2815
@@ -96,7 +97,10 @@ class OfficialManagerVersionTests(unittest.TestCase):
         return snapshot.git(directory, *rewrites, *args, **kwargs)
 
     def observe(self, old=None, new=None, transport=None):
+        offline = SourceResolutionError('offline fixture')
         with mock.patch.object(versions, 'git', side_effect=transport or self.transport), \
+                mock.patch.object(versions, 'history_count', side_effect=offline), \
+                mock.patch.object(versions, 'version_file', side_effect=offline), \
                 mock.patch.object(versions.time, 'sleep'):
             return versions.observe_versions(old, self.state if new is None else new, self.cache)
 
@@ -122,6 +126,42 @@ class OfficialManagerVersionTests(unittest.TestCase):
             self.assertEqual('true', snapshot.git(repository, 'rev-parse', '--is-bare-repository'))
             self.assertEqual('false', snapshot.git(repository, 'rev-parse', '--is-shallow-repository'))
             self.assertFalse((repository / 'kernel').exists())
+
+    def test_nova_uses_fixed_official_api_without_fetching_git_history(self):
+        reference = self.refs['SukiSU']
+        state = {'sukisu': self.state['sukisu']}
+        with mock.patch.object(versions, 'history_count', return_value=1) as count, \
+                mock.patch.object(versions, 'version_file', side_effect=[SUKI_KBUILD, SUKI_GRADLE]) as contents, \
+                mock.patch.object(versions, 'git') as git:
+            result = versions.observe_versions(state, state, self.cache)
+        count.assert_called_once_with(reference, timeout=15)
+        self.assertEqual([(reference, 'kernel/Kbuild'), (reference, 'manager/build.gradle.kts')],
+                         [call.args for call in contents.call_args_list])
+        git.assert_not_called()
+        self.assertEqual(37186, self.row(result)['version_code'])
+        self.assertEqual(result['before'], result['after'])
+
+    def test_slow_nova_host_does_not_block_other_manager_observation(self):
+        baka_queried = Event()
+
+        def timeout(*args, **kwargs):
+            self.assertTrue(baka_queried.wait(10), 'BakaSU must be checked while Nova is pending')
+            raise SourceResolutionError('official host unavailable')
+
+        def transport(directory, *args, **kwargs):
+            if directory.name == 'SukiSU.git' and 'fetch' in args:
+                raise snapshot.SnapshotError('fixture Git transport unavailable')
+            if directory.name == 'BakaSU.git' and 'ls-tree' in args:
+                baka_queried.set()
+            return self.transport(directory, *args, **kwargs)
+
+        with mock.patch.object(versions, 'history_count', side_effect=timeout), \
+                mock.patch.object(versions, 'git', side_effect=transport), \
+                mock.patch.object(versions.time, 'sleep'):
+            result = versions.observe_versions(None, self.state, self.cache)
+        self.assertEqual('partial', result['status'])
+        self.assertEqual('unknown', self.row(result)['status'])
+        self.assertEqual(30701, self.row(result, 'BakaSU')['version_code'])
 
     def test_repeated_fixed_snapshots_reuse_cached_objects_without_another_fetch(self):
         first = self.observe(old=self.state)

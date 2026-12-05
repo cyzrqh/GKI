@@ -1136,6 +1136,30 @@
       "date": "2024-09",
       "ref": "9c4b01a470b0df996838b5f1d19b79ca59709c78",
       "revision": "r1"
+    },
+    {
+      "android_version": "android13",
+      "kernel_version": "5.15",
+      "kernel": "5.15.223",
+      "date": "2026-12",
+      "ref": "b2db35955f70d03f33f643ba1073cb94ea45f1f4",
+      "revision": "r1"
+    },
+    {
+      "android_version": "android14",
+      "kernel_version": "6.1",
+      "kernel": "6.1.182",
+      "date": "2026-12",
+      "ref": "df978b19f9567060b15f2d6497a5854697182126",
+      "revision": "r1"
+    },
+    {
+      "android_version": "android16",
+      "kernel_version": "6.12",
+      "kernel": "6.12.97",
+      "date": "2026-12",
+      "ref": "fd16b21e2b970c67f271bbf285c3b54a2f8943ff",
+      "revision": "r1"
     }
   ]
 }

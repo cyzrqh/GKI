@@ -3,17 +3,17 @@
   "channels": {
     "SukiSU": {
       "Stable(标准)": {
-        "reference": "c60f21b9e00e35e898f8d21e0612465b76b9beec",
-        "source_branch": "v3.0.0"
+        "reference": "39feda0cf136951f8908cbc39e42b0128b4468db",
+        "source_branch": "v3.0.0-r1"
       },
       "Latest(最新)": {
-        "reference": "1439545f12bffe0263690ba862139b70ee5f20cf",
+        "reference": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
         "source_branch": "main"
       }
     },
     "BakaSU": {
       "Latest(最新)": {
-        "reference": "57b2db6076f439cfd489f14576444e8f0f2f0a25",
+        "reference": "ed3c98302882e9e47b03e71586962d9dd4d151ec",
         "source_branch": "main"
       }
     },
@@ -23,7 +23,7 @@
         "source_branch": "v3.4.2"
       },
       "Latest(最新)": {
-        "reference": "3660779ea2e2fe1adb27616d8aad9ffaad717501",
+        "reference": "b810f4c6e78bbde8fba7a5f5d2d9c609634092ab",
         "source_branch": "dev"
       }
     },

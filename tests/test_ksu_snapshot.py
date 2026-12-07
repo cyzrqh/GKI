@@ -461,6 +461,45 @@ class KsuSourceSnapshotTests(unittest.TestCase):
         self.restore()
         self.assertEqual((self.destination / 'kernel/core/init.c').read_text(), updated)
 
+    def test_dependency_refs_auto_abbrev_drift_normalizes_to_exported_describe(self):
+        ref = 'fa770b1f0f3069a19a5e46a4389e6b32a11efb46'
+        self.assertTrue(snapshot._same_describe_modulo_abbrev('v3.0.0-r1-80-gfa770b1f0', 'v3.0.0-r1-80-gfa770b1f', ref))
+        self.assertTrue(snapshot._same_describe_modulo_abbrev('fa770b1f0', 'fa770b1f', ref))
+        self.assertFalse(snapshot._same_describe_modulo_abbrev('v3.0.0-r1-80-gfa770b1f0', 'v3.0.0-r1-81-gfa770b1f', ref))
+        self.assertFalse(snapshot._same_describe_modulo_abbrev('v3.0.0-r1-80-gfa770b1f0', 'v3.0.0-r2-80-gfa770b1f', ref))
+        self.assertFalse(snapshot._same_describe_modulo_abbrev('v3.0.0-r1-80-gdeadbeef', 'v3.0.0-r1-80-gfa770b1f', ref))
+
+        # Simulate extra refs/gki-susfs/* objects pushing source's default
+        # auto-abbrev length past a power-of-two boundary while the clean
+        # HEAD+--tags clone from the bundle uses the shorter prefix.
+        self.git(self.source, 'update-ref', 'refs/gki-susfs/android12-5.10', self.reference)
+        susfs_sources = {'android12-5.10': {
+            'ref': self.reference,
+            'tree': self.git(self.source, 'rev-parse', self.reference + '^{tree}'),
+            'date': '2026-12-07 00:00:00 +0000',
+            'version': 'v2.4.0',
+            'branch': 'gki-android12-5.10',
+        }}
+        real_identity = snapshot.source_identity
+
+        def inflated_source_identity(directory, expected):
+            result = real_identity(directory, expected)
+            if directory == self.source.resolve():
+                # Append one valid hex digit from HEAD's full SHA as Git does above 2^16 objects.
+                prefix, sep, short = result['git_describe'].rpartition('-g')
+                self.assertEqual('-g', sep)
+                result['git_describe'] = prefix + '-g' + expected[:len(short) + 1]
+            return result
+
+        import shared_susfs_source, susfs24_manager_preflight
+        with mock.patch.object(snapshot, 'source_identity', side_effect=inflated_source_identity), \
+                mock.patch.object(shared_susfs_source, 'verify_local_sources', return_value=susfs_sources), \
+                mock.patch.object(shared_susfs_source, 'verify_bundle_sources'), \
+                mock.patch.object(susfs24_manager_preflight, 'verify_manager', return_value=[]):
+            manifest = snapshot.snapshot_source(self.source, self.output, self.reference,
+                                                root=self.root, susfs_sources=susfs_sources)
+        self.assertEqual(real_identity(self.source, self.reference)['git_describe'], manifest['git_describe'])
+
 
 if __name__ == "__main__":
     unittest.main()

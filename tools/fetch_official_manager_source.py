@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -75,7 +76,7 @@ def _fetch_archive_seed(source: Path) -> None:
     command = ['git', '-C', str(source), '-c', 'core.hooksPath=',
                '-c', 'credential.helper=', '-c', 'http.extraHeader=',
                '-c', 'http.https://github.com/.extraHeader=',
-               '-c', 'http.followRedirects=false',
+               '-c', 'http.followRedirects=false', '-c', 'fetch.writeCommitGraph=false',
                '-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never',
                'fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
                SUKISU_HISTORICAL_SEED_URL, f'+refs/heads/*:{SEED_NAMESPACE}archive/*']
@@ -99,6 +100,20 @@ def seed_historical_objects(source: Path, seed_repo: Path | None, *, variant: st
             has_cached = False
     if not has_cached and variant == 'SukiSU':
         _fetch_archive_seed(source)
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_symlink() or not path.exists():
+        return
+    if path.is_dir():
+        for entry in path.rglob('*'):
+            if not entry.is_symlink():
+                os.chmod(entry, stat.S_IWRITE | stat.S_IREAD | (stat.S_IEXEC if entry.is_dir() else 0))
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        shutil.rmtree(path)
+    else:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        path.unlink(missing_ok=True)
 
 
 def clear_seed_objects(source: Path) -> None:
@@ -172,7 +187,14 @@ def fetch_source(output: Path, reference: str, *, variant: str = 'SukiSU',
             clear_seed_objects(source)
         git(source, 'checkout', '--quiet', '--detach', reference)
         if seed_cache is not None:
+            # Repack without -k/-A so unreachable packed archive objects are
+            # actually deleted and cannot inflate Git's auto-abbrev threshold.
+            git(source, 'repack', '-a', '-d', '-q', timeout=300)
             git(source, 'prune', timeout=180)
+            info = source / '.git/objects/info'
+            _remove_path(info / 'commit-graph')
+            _remove_path(info / 'commit-graphs')
+            _remove_path(source / '.git/logs/refs/gki-seed')
         check_official_source(source, variant)
         identity = source_identity(source, reference)
         git(source, 'fsck', '--connectivity-only', '--no-dangling', timeout=300)

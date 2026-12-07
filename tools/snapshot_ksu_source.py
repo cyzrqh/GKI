@@ -39,8 +39,8 @@ class SnapshotError(ValueError):
 
 
 GIT_OPERATIONS = frozenset(('add', 'bundle', 'cat-file', 'checkout', 'clone', 'config',
-                            'describe', 'diff', 'fetch', 'fsck', 'init', 'log', 'ls-remote', 'remote',
-                            'rev-list', 'rev-parse', 'show', 'status', 'tag', 'update-ref'))
+                            'describe', 'diff', 'fetch', 'fsck', 'init', 'log', 'ls-remote', 'prune',
+                            'remote', 'repack', 'rev-list', 'rev-parse', 'show', 'status', 'tag', 'update-ref'))
 GIT_FAILURE_CATEGORIES = frozenset(('GitLab server load', 'HTTP error', 'DNS resolution',
     'connection failure', 'TLS failure', 'redirect refused', 'missing remote ref',
     'authentication failure', 'network timeout', 'unclassified Git failure',
@@ -158,6 +158,19 @@ def file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _same_describe_modulo_abbrev(source_description: str, exported_description: str, reference: str) -> bool:
+    if source_description == exported_description:
+        return True
+    for pattern in (r'^(.*-[0-9]+-g)([0-9a-f]{7,40})\Z', r'^()([0-9a-f]{7,40})\Z'):
+        first = re.fullmatch(pattern, source_description)
+        second = re.fullmatch(pattern, exported_description)
+        if first and second:
+            return (first[1] == second[1]
+                    and reference.startswith(first[2])
+                    and reference.startswith(second[2]))
+    return False
+
+
 def source_identity(source: Path, reference: str) -> dict:
     if git(source, "rev-parse", "--verify", "HEAD").lower() != reference:
         raise SnapshotError("SukiSU checkout HEAD does not match the selected commit")
@@ -266,6 +279,21 @@ def snapshot_source(source: Path, output: Path, reference: str, *, root: Path = 
         size = bundle.stat().st_size
         if not 0 < size <= MAX_BUNDLE_SIZE:
             raise SnapshotError("SukiSU source bundle exceeds the allowed size")
+        if dependency_refs:
+            # Extra refs/gki-susfs/* objects in source can push Git's default
+            # core.abbrev=auto across a power-of-two boundary compared to the
+            # clean HEAD+--tags checkout every consumer restores from the bundle.
+            exported = temporary / "describe"
+            git(temporary, "clone", "--quiet", "--config", "core.autocrlf=false", "--no-checkout",
+                str(bundle), str(exported), timeout=300)
+            git(exported, "checkout", "--quiet", "--detach", reference)
+            exported_identity = source_identity(exported, reference)
+            if (exported_identity["git_count"] != identity["git_count"]
+                    or exported_identity["git_tree"] != identity["git_tree"]
+                    or not _same_describe_modulo_abbrev(identity["git_describe"],
+                                                        exported_identity["git_describe"], reference)):
+                raise SnapshotError("SukiSU snapshot history or version does not match the prepared source")
+            identity = exported_identity
         # BakaSU has its own native SUSFS integration. Its original source
         # must never receive the separately reviewed SukiSU-only port here.
         if variant == 'SukiSU':

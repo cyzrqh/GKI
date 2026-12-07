@@ -127,6 +127,11 @@ class OfficialSourceFetchTests(unittest.TestCase):
 
         def cold_archive_seed(source):
             git(source, 'fetch', '--quiet', '--no-tags', str(decoy), '+refs/heads/*:refs/gki-seed/archive/*')
+            # Force the decoy seed into a packfile and commit-graph (mirroring
+            # large remote fetches above fetch.unpackLimit) so plain `git prune`
+            # would leave stale packed objects and break `git fsck`.
+            git(source, 'repack', '-a', '-d', '-q')
+            git(source, 'commit-graph', 'write', '--reachable')
 
         def controlled_fetch(source, pinned):
             git(source, 'fetch', '--quiet', '--tags', '--force', str(remote), pinned)

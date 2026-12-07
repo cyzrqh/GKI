@@ -79,9 +79,23 @@ class OfficialSukiSourceTests(unittest.TestCase):
         response.read.side_effect = IncompleteRead(b'[')
         opener = MagicMock()
         opener.open.return_value = response
-        with patch.object(official, 'build_opener', return_value=opener):
+        with patch.object(official, 'build_opener', return_value=opener), \
+                patch.object(official.time, 'sleep'):
             with self.assertRaises(sources.SourceResolutionError):
                 official.history_count(MAIN, timeout=15)
+        self.assertEqual(3, opener.open.call_count)
+
+    def test_transient_incomplete_read_recovers_on_retry(self):
+        broken = self.response('/commits?sha=' + MAIN + '&limit=1', [])
+        broken.read.side_effect = IncompleteRead(b'[')
+        good = self.response('/commits?sha=' + MAIN + '&limit=1', [{'sha': MAIN}])
+        good.headers = {'X-Total-Count': '4142'}
+        opener = MagicMock()
+        opener.open.side_effect = [broken, good]
+        with patch.object(official, 'build_opener', return_value=opener), \
+                patch.object(official.time, 'sleep'):
+            self.assertEqual(4142, official.history_count(MAIN, timeout=15))
+        self.assertEqual(2, opener.open.call_count)
 
     def test_main_dev_and_formal_channels_use_the_new_official_sources(self):
         def api(resource, **kwargs):

@@ -524,6 +524,21 @@ jobs:
         path: ksu-snapshot-source
         fetch-depth: 0
         persist-credentials: false
+    - name: 恢复 SukiSU-Nova 官方 Git 对象历史
+      id: sukisu-history-cache
+      uses: actions/cache/restore@v5
+      continue-on-error: true
+      timeout-minutes: 2
+      if: github.event_name == 'workflow_dispatch' && (inputs.operation == '编译内核' || inputs.operation == '仅编译管理器安装包') && ((matrix.variant
+        == 'SukiSU' || matrix.variant == 'BakaSU') || (matrix.variant == 'KernelSU-Next' || matrix.variant == 'KernelSU' ||
+        matrix.variant == 'KowSU' || matrix.variant == 'FinaSU')) && matrix.variant == 'SukiSU'
+      with:
+        path: ${{ runner.temp }}/gki-sukisu-official-history
+        key: gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-${{ github.run_id }}-${{ github.run_attempt
+          }}
+        restore-keys: |-
+          gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-
+          gki-sukisu-official-history-v1-
     - name: 从官方主站下载固定 SukiSU-Nova 源码
       if: github.event_name == 'workflow_dispatch' && (inputs.operation == '编译内核' || inputs.operation == '仅编译管理器安装包') && ((matrix.variant
         == 'SukiSU' || matrix.variant == 'BakaSU') || (matrix.variant == 'KernelSU-Next' || matrix.variant == 'KernelSU' ||
@@ -532,7 +547,8 @@ jobs:
         KSU_REF: ${{ steps.sources.outputs.ksu_ref }}
       run: |
         python3 tools/fetch_official_manager_source.py --variant "$KSU_VARIANT" \
-          --ref "$KSU_REF" --output "$GITHUB_WORKSPACE/ksu-snapshot-source"
+          --ref "$KSU_REF" --output "$GITHUB_WORKSPACE/ksu-snapshot-source" \
+          --seed-cache "$RUNNER_TEMP/gki-sukisu-official-history"
     - name: 核对固定源码的管理器包名并读取公开证书
       id: certificate
       if: github.event_name == 'workflow_dispatch' && (inputs.operation == '编译内核' || inputs.operation == '仅编译管理器安装包') && ((matrix.variant
@@ -713,6 +729,18 @@ jobs:
         key: ${{ steps.source-snapshot.outputs.source_cache_key }}
         lookup-only: true
         fail-on-cache-miss: false
+    - name: 保存 SukiSU-Nova 官方 Git 对象历史
+      uses: actions/cache/save@v5
+      continue-on-error: true
+      timeout-minutes: 2
+      if: github.event_name == 'workflow_dispatch' && (inputs.operation == '编译内核' || inputs.operation == '仅编译管理器安装包') && ((matrix.variant
+        == 'SukiSU' || matrix.variant == 'BakaSU') || (matrix.variant == 'KernelSU-Next' || matrix.variant == 'KernelSU' ||
+        matrix.variant == 'KowSU' || matrix.variant == 'FinaSU')) && matrix.variant == 'SukiSU' && !startsWith(steps.sukisu-history-cache.outputs.cache-matched-key,
+        format('gki-sukisu-official-history-v1-{0}-', steps.sources.outputs.ksu_ref))
+      with:
+        path: ${{ runner.temp }}/gki-sukisu-official-history
+        key: gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-${{ github.run_id }}-${{ github.run_attempt
+          }}
     - name: 自动删除已成功的清理记录
       if: always() && !cancelled()
       continue-on-error: true

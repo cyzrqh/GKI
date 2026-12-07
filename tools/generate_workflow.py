@@ -811,11 +811,18 @@ PY
              'with': {'repository': '${{ steps.sources.outputs.ksu_repo }}',
                       'ref': '${{ steps.sources.outputs.ksu_ref }}',
                       'path': 'ksu-snapshot-source', 'fetch-depth': 0, 'persist-credentials': False}},
+            {'name': '恢复 SukiSU 官方 Git 对象历史', 'id': 'sukisu-history-cache',
+             'uses': 'actions/cache/restore@v5', 'continue-on-error': True, 'timeout-minutes': 2,
+             'if': MANAGER_IF + " && inputs.kernelsu_variant == 'SukiSU'",
+             'with': {'path': '${{ runner.temp }}/gki-sukisu-official-history',
+                      'key': 'gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-${{ github.run_id }}-${{ github.run_attempt }}',
+                      'restore-keys': 'gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-\ngki-sukisu-official-history-v1-'}},
             {'name': '从官方主站下载固定 SukiSU 源码',
              'if': MANAGER_IF + " && inputs.kernelsu_variant == 'SukiSU'",
              'env': {'KSU_REF': '${{ steps.sources.outputs.ksu_ref }}'},
              'run': '''python3 tools/fetch_official_manager_source.py --variant "$KSU_VARIANT" \\
-  --ref "$KSU_REF" --output "$GITHUB_WORKSPACE/ksu-snapshot-source"
+  --ref "$KSU_REF" --output "$GITHUB_WORKSPACE/ksu-snapshot-source" \\
+  --seed-cache "$RUNNER_TEMP/gki-sukisu-official-history"
 '''},
             {'name': '核对固定源码的管理器包名并读取公开证书', 'id': 'certificate', 'if': PREPARE_IF + ' && ' + ALL_IF,
              'env': {'SUKISU_APK_KEYSTORE': '${{ secrets.SUKISU_APK_KEYSTORE }}',
@@ -889,6 +896,11 @@ PY
              'if': MANAGER_IF,
              'with': {'path': SOURCE_BUNDLE_PATH, 'key': '${{ steps.source-snapshot.outputs.source_cache_key }}',
                       'lookup-only': True, 'fail-on-cache-miss': False}},
+            {'name': '保存 SukiSU 官方 Git 对象历史',
+             'uses': 'actions/cache/save@v5', 'continue-on-error': True, 'timeout-minutes': 2,
+             'if': MANAGER_IF + " && inputs.kernelsu_variant == 'SukiSU' && !startsWith(steps.sukisu-history-cache.outputs.cache-matched-key, format('gki-sukisu-official-history-v1-{0}-', steps.sources.outputs.ksu_ref))",
+             'with': {'path': '${{ runner.temp }}/gki-sukisu-official-history',
+                      'key': 'gki-sukisu-official-history-v1-${{ steps.sources.outputs.ksu_ref }}-${{ github.run_id }}-${{ github.run_attempt }}'}},
             successful_cleanup_sweep_step(),
         ],
     }

@@ -88,15 +88,25 @@ def fetch_reference(repository: Path, reference: str) -> int:
     except SnapshotError:
         present = False
     if not present:
-        for attempt in range(3):
-            try:
-                git(repository, *NETWORK, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
-                    'origin', reference + ':' + local, timeout=90)
-                break
-            except SnapshotError:
-                if attempt == 2:
-                    raise
-                time.sleep(attempt + 1)
+        origin_url = git(repository, 'remote', 'get-url', 'origin')
+        if (origin_url == source_repository_url(manager_profile('SukiSU')['repository'])
+                and not git(repository, 'for-each-ref', '--count=1', 'refs/gki-manager-compatibility/')):
+            from fetch_official_manager_source import clear_seed_objects, seed_historical_objects
+            seed_historical_objects(repository, None, variant='SukiSU')
+        try:
+            for attempt in range(3):
+                try:
+                    git(repository, *NETWORK, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
+                        'origin', reference + ':' + local, timeout=300)
+                    break
+                except SnapshotError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(attempt + 1)
+        finally:
+            from fetch_official_manager_source import clear_seed_objects
+            clear_seed_objects(repository)
+        git(repository, 'prune', timeout=180)
     if (git(repository, 'rev-parse', '--is-shallow-repository') != 'false'
             or git(repository, 'rev-parse', '--verify', local) != reference):
         raise ManagerUpdateError('Manager compatibility history differs from the selected official commit')

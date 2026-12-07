@@ -9,10 +9,54 @@ import tempfile
 
 PATH = 'kernel/feature/selinux_hide.c'
 NATIVE_SHA256 = '30de2610ada01233cd9ab4521716416951be623e710863e8c9bdcbd9e6e69dfb'
+KALLSYMS_NATIVE_SHA256 = '80cc400041b58f6aa70942b9be552e96545a0af152e09128f9c084daa35c84f1'
 BASE_SHA256 = 'b7a6d74a64d49a11552a10595f284d2340d36d55defcf49f0ccdc9f5896c9ee2'
 PORT_SHA256 = 'b8733090001948e211f9e45b92c9acb185bed998dc9c2f421ee19283f6cfc818'
 HEADERS = '#include <linux/security.h>\n#include <linux/xattr.h>\n'
+UTIL_HEADER = '#include "util.h"\n'
 KEEP = 'static bool ksu_selinux_hide_keep_backup __read_mostly = false;\n'
+KALLSYMS_FN_DECLARATIONS = '''static int (*cap_capable_fn)(const struct cred *cred, struct user_namespace *targ_ns, int cap,
+                             unsigned int opts) = NULL;
+static void (*audit_log_n_untrustedstring_fn)(struct audit_buffer *ab, const char *string, size_t len) = NULL;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+static int (*security_validate_transition_fn)(u32 oldsid, u32 newsid, u32 tasksid, u16 tclass) = NULL;
+#else
+static int (*security_validate_transition_fn)(struct selinux_state *state, u32 oldsid, u32 newsid, u32 tasksid,
+                                              u16 tclass) = NULL;
+#endif
+'''
+OLD_COMPAT_MACROS = '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
+#define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
+#define ksu_security_validate_transition_compat(...) security_validate_transition(__VA_ARGS__)
+#else
+#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
+#define ksu_security_bounded_transition_compat(...) security_bounded_transition(&selinux_state, __VA_ARGS__)
+#define ksu_security_validate_transition_compat(...) security_validate_transition(&selinux_state, __VA_ARGS__)
+#endif
+'''
+KALLSYMS_COMPAT_MACROS = '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
+#define ksu_security_validate_transition_compat(...) security_validate_transition_fn(__VA_ARGS__)
+#else
+#define ksu_security_bounded_transition_compat(...) security_bounded_transition(&selinux_state, __VA_ARGS__)
+#define ksu_security_validate_transition_compat(...) security_validate_transition_fn(&selinux_state, __VA_ARGS__)
+#endif
+'''
+KALLSYMS_INIT = '''
+    cap_capable_fn = find_kernel_symbol_exact("cap_capable");
+    if (!cap_capable_fn) {
+        pr_warn("cap_capable not found!\\n");
+    }
+    audit_log_n_untrustedstring_fn = find_kernel_symbol_exact("audit_log_n_untrustedstring");
+    if (!audit_log_n_untrustedstring_fn) {
+        pr_warn("audit_log_n_untrustedstring not found!\\n");
+    }
+    security_validate_transition_fn = find_kernel_symbol_exact("security_validate_transition");
+    if (!security_validate_transition_fn) {
+        pr_warn("security_validate_transition not found!\\n");
+    }
+'''
 INITIALIZE = '''    ret = selinux_hide_init_setxattr();
     if (ret) {
         pr_err("selinux_hide: init: setxattr helpers err: %d\\n", ret);
@@ -40,7 +84,8 @@ def replace_once(text: str, before: str, after: str) -> str:
 
 def native_update(official: str) -> tuple[str, str]:
     """Separate the exact upstream additions while retaining its parser fixes."""
-    if hashlib.sha256(official.encode()).hexdigest() != NATIVE_SHA256:
+    digest = hashlib.sha256(official.encode()).hexdigest()
+    if digest not in (NATIVE_SHA256, KALLSYMS_NATIVE_SHA256):
         raise ValueError('Unreviewed native Next inode-label source')
     begin = official.index('static int (*inode_doinit_with_dentry_fn)')
     end = official.index('static DEFINE_STATIC_KEY_FALSE(fake_status_initialize_key);')
@@ -48,10 +93,15 @@ def native_update(official: str) -> tuple[str, str]:
     normalized = official
     for addition in (HEADERS, KEEP, helper, INITIALIZE, RETAIN, REGISTER, UNREGISTER):
         normalized = replace_once(normalized, addition, '')
+    if digest == KALLSYMS_NATIVE_SHA256:
+        normalized = replace_once(normalized, '#include "hook/lsm_hook.h"\n' + UTIL_HEADER, '#include "hook/lsm_hook.h"\n')
+        normalized = replace_once(normalized, KALLSYMS_FN_DECLARATIONS, '')
+        normalized = replace_once(normalized, KALLSYMS_COMPAT_MACROS, OLD_COMPAT_MACROS)
+        normalized = replace_once(normalized, KALLSYMS_INIT, '')
     return normalized, helper
 
 
-def restore_update(ported: str, helper: str) -> str:
+def restore_update(ported: str, helper: str, *, kallsyms: bool = False) -> str:
     """Keep native permission/audit checks and their matched register/unregister."""
     ported = replace_once(ported, '#include <linux/mutex.h>\n', '#include <linux/mutex.h>\n' + HEADERS)
     running = 'bool ksu_selinux_hide_running __read_mostly = false;\n'
@@ -85,6 +135,18 @@ unhook:
 #endif
 '''
     ported = replace_once(ported, rollback, rollback.removeprefix('#ifndef CONFIG_KSU_SUSFS\n').removesuffix('#endif\n'))
+    if kallsyms:
+        ported = replace_once(ported, '#include "hook/lsm_hook.h"\n', '#include "hook/lsm_hook.h"\n' + UTIL_HEADER)
+        fn_anchor = ('static void (*context_struct_compute_av_fn)(struct policydb *policydb, struct context *scontext,\n'
+                     '                                            struct context *tcontext, u16 tclass, struct av_decision *avd,\n'
+                     '                                            struct extended_perms *xperms) = NULL;\n')
+        ported = replace_once(ported, fn_anchor, fn_anchor + KALLSYMS_FN_DECLARATIONS)
+        ported = replace_once(ported, OLD_COMPAT_MACROS, KALLSYMS_COMPAT_MACROS)
+        lookup_anchor = ('    context_struct_compute_av_fn = find_kernel_symbol_exact("context_struct_compute_av");\n'
+                         '    if (!context_struct_compute_av_fn) {\n'
+                         '        pr_warn("context_struct_compute_av not found!\\n");\n'
+                         '    }\n')
+        ported = replace_once(ported, lookup_anchor, lookup_anchor + KALLSYMS_INIT)
     return ported
 
 
@@ -99,7 +161,8 @@ def merge(directory: Path, ours: str, base: str, theirs: str) -> str:
 
 
 def resolve_setxattr(source: Path, conflicted: str, official: str, *, reverse: bool) -> str | None:
-    if hashlib.sha256(official.encode()).hexdigest() != NATIVE_SHA256:
+    digest = hashlib.sha256(official.encode()).hexdigest()
+    if digest not in (NATIVE_SHA256, KALLSYMS_NATIVE_SHA256):
         return None
     stages = [subprocess.check_output(['git', '-C', str(source), 'show', f':{index}:{PATH}'], timeout=30)
               .decode('utf-8') for index in (1, 2, 3)]
@@ -117,7 +180,7 @@ def resolve_setxattr(source: Path, conflicted: str, official: str, *, reverse: b
         ported = resolved_text(merged, normalized, reverse=False)
         if ported is None:
             return None
-        expected = restore_update(ported, helper)
+        expected = restore_update(ported, helper, kallsyms=(digest == KALLSYMS_NATIVE_SHA256))
         if ours != (expected if reverse else official):
             return None
         original = merge(directory, stages[1], stages[0], stages[2])

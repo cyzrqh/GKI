@@ -299,10 +299,17 @@ def verify_native_selinux_query(source: Path, text: str) -> None:
         raise ValueError('Native SELinux query providers must be linked in Kbuild')
     if re.search(r'\borig_(?:context|access)_write\b', code):
         raise ValueError('Native SELinux queries must not retain the legacy orig_* detour')
+    expected_macros = [
+        '#defineksu_avc_has_perm_compat(...)avc_has_perm(__VA_ARGS__)',
+        '#defineksu_avc_has_perm_compat(...)avc_has_perm(&selinux_state,__VA_ARGS__)',
+    ]
     permission_macros = re.findall(r'(?m)^\s*#\s*define\s+ksu_avc_has_perm_compat\([^\n]*', clean)
-    if [re.sub(r'\s+', '', item) for item in permission_macros] != [
-            '#defineksu_avc_has_perm_compat(...)avc_has_perm(__VA_ARGS__)',
-            '#defineksu_avc_has_perm_compat(...)avc_has_perm(&selinux_state,__VA_ARGS__)']:
+    if not permission_macros and re.search(r'(?m)^\s*#\s*include\s+"util\.h"\s*$', clean):
+        if source_git(source, 'diff', '--quiet', 'HEAD', '--', 'kernel/include/util.h').returncode:
+            raise ValueError('Native SELinux query AVC helper header differs from selected HEAD')
+        util_clean = without_comments(read(source, 'kernel/include/util.h'))
+        permission_macros = re.findall(r'(?m)^\s*#\s*define\s+ksu_avc_has_perm_compat\([^\n]*', util_clean)
+    if [re.sub(r'\s+', '', item) for item in permission_macros] != expected_macros:
         raise ValueError('Native SELinux queries require their real AVC permission helper')
     protected = tuple(NATIVE_QUERY_IDENTITIES) + NATIVE_QUERY_HELPERS + ('backup_sepolicy',)
     if re.search(r'(?m)^\s*#\s*(?:define|undef)\s+(?:' + '|'.join(protected) + r')\b', clean):

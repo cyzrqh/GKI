@@ -459,6 +459,55 @@ class Susfs23ApplicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'linked in Kbuild'):
             susfs.verify_native_avc(self.repository)
 
+    def test_nova_port_conflicts_resolve_forward_and_reverse_cleanly(self):
+        repo = self.directory / 'nova-repo'
+        (repo / 'kernel/core').mkdir(parents=True)
+        (repo / 'kernel/feature').mkdir(parents=True)
+        subprocess.run(['git', 'init', '--quiet', str(repo)], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'core.autocrlf', 'false'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.invalid'], check=True)
+        gap = ''.join(f'/* context {i} */\n' for i in range(10))
+        base_init = (susfs.NOVA_INIT_INCLUDES_BASE + gap + 'void init(void) {\n'
+                     '    if (late) {\n        ksu_dynamic_manager_load();\n\n'
+                     + susfs.NOVA_INIT_LATE_BASE + '    }\n}\n')
+        base_hide = ('#include "hook/lsm_hook.h"\n' + gap + 'void enable(void) {\n'
+                     + susfs.NOVA_HIDE_DUMP_AV + '\n' + susfs.NOVA_HIDE_CONTEXT_WRITE + '}\n')
+        (repo / 'kernel/core/init.c').write_text(base_init, encoding='utf-8', newline='\n')
+        (repo / 'kernel/feature/selinux_hide.c').write_text(base_hide, encoding='utf-8', newline='\n')
+        subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '--quiet', '-m', 'base'], check=True)
+        ported_init = (gap + 'void init(void) {\n    if (late) {\n        ksu_dynamic_manager_load();\n\n'
+                       + susfs.NOVA_INIT_LATE_THEIRS + '    }\n}\n')
+        ported_hide = gap + 'void enable(void) {\n' + susfs.NOVA_HIDE_DIRECT_COMMENT + '}\n'
+        (repo / 'kernel/core/init.c').write_text(ported_init, encoding='utf-8', newline='\n')
+        (repo / 'kernel/feature/selinux_hide.c').write_text(ported_hide, encoding='utf-8', newline='\n')
+        patch_file = self.directory / 'sukisu-susfs23-nova.patch'
+        patch_text = subprocess.run(['git', '-C', str(repo), 'diff', '--full-index'],
+                                    capture_output=True, text=True, check=True).stdout
+        patch_file.write_text(patch_text, encoding='utf-8', newline='\n')
+        subprocess.run(['git', '-C', str(repo), 'reset', '--hard', '--quiet', 'HEAD'], check=True)
+        head_init = (susfs.NOVA_INIT_INCLUDES_OURS + gap + 'void init(void) {\n'
+                     '    if (late) {\n        ksu_dynamic_manager_load();\n\n'
+                     + susfs.NOVA_INIT_LATE_OURS + '    }\n}\n')
+        head_hide = ('#include "hook/lsm_hook.h"\n#include "util.h"\n' + gap + 'void enable(void) {\n'
+                     + susfs.NOVA_HIDE_DUMP_AV + '\n' + susfs.NOVA_HIDE_KALLSYMS
+                     + '\n' + susfs.NOVA_HIDE_CONTEXT_WRITE + '}\n')
+        (repo / 'kernel/core/init.c').write_text(head_init, encoding='utf-8', newline='\n')
+        (repo / 'kernel/feature/selinux_hide.c').write_text(head_hide, encoding='utf-8', newline='\n')
+        subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '--quiet', '-m', 'head'], check=True)
+        susfs.git(repo, '-c', 'merge.conflictStyle=diff3', 'apply', '--3way', str(patch_file))
+        self.assertTrue(susfs.resolve_nova_port_conflicts(repo, reverse=False))
+        self.assertEqual(susfs.git(repo, 'ls-files', '--unmerged').stdout.strip(), '')
+        self.assertIn('#include "util.h"', (repo / 'kernel/feature/selinux_hide.c').read_text('utf-8'))
+        self.assertIn('cap_capable_fn', (repo / 'kernel/feature/selinux_hide.c').read_text('utf-8'))
+        self.assertIn('ksu_extension_init();', (repo / 'kernel/core/init.c').read_text('utf-8'))
+        susfs.git(repo, '-c', 'merge.conflictStyle=diff3', 'apply', '--reverse', '--3way', str(patch_file))
+        self.assertTrue(susfs.resolve_nova_port_conflicts(repo, reverse=True))
+        self.assertEqual(susfs.git(repo, 'ls-files', '--unmerged').stdout.strip(), '')
+        self.assertEqual(susfs.git(repo, 'diff', 'HEAD').stdout, '')
+
 
 class NativeNovaSelinuxTests(unittest.TestCase):
     NATIVE = '''#include "hook/lsm_hook.h"
@@ -545,6 +594,17 @@ void late_hook(void) { ksu_lsm_hook(&selinux_inode_setxattr_hook); }
         self.provider_changed = True
         with self.assertRaisesRegex(ValueError, 'native SELinux hook provider'):
             susfs.verify_native_nova_selinux(self.root, self.CORE)
+
+    def test_nova_kallsyms_lookups_in_head_must_survive_port(self):
+        kallsyms_native = self.NATIVE + '\n' + susfs.NOVA_HIDE_KALLSYMS
+        self.feature.write_text(kallsyms_native, encoding='utf-8')
+        with mock.patch.object(self, 'NATIVE', kallsyms_native):
+            self.assertTrue(susfs.verify_native_nova_selinux(self.root, self.CORE))
+            for symbol in ('cap_capable', 'audit_log_n_untrustedstring', 'security_validate_transition'):
+                lookup = f'{symbol}_fn = find_kernel_symbol_exact("{symbol}");'
+                self.feature.write_text(kallsyms_native.replace(lookup, ''), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'lost native kallsyms resolution for ' + symbol):
+                    susfs.verify_native_nova_selinux(self.root, self.CORE)
 
 
 class SelinuxInodeLifecycleTests(unittest.TestCase):

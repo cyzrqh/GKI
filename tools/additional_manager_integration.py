@@ -260,6 +260,143 @@ def resolve_policy_sid_addition(source: Path, *, reverse: bool = False) -> bool:
     return True
 
 
+NATIVE_VOLUMEUP_BLOCK = '''    if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
+        int val = *value;
+        if (val) {
+            // key pressed, count it
+            volumeup_pressed_count += 1;
+            if (is_volumeup_enough(volumeup_pressed_count)) {
+                ksu_stop_input_hook_runtime();
+            }
+        }
+    }
+'''
+GUARDED_VOLUMEUP_BLOCK = '''    if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
+        int val = *value;
+        if (val) {
+#ifdef CONFIG_KSU_SUSFS
+            if (is_volumeup_enough(volumeup_pressed_count))
+                return 0;
+#endif
+            // key pressed, count it
+            volumeup_pressed_count += 1;
+#ifndef CONFIG_KSU_SUSFS
+            if (is_volumeup_enough(volumeup_pressed_count)) {
+                ksu_stop_input_hook_runtime();
+            }
+#endif
+        }
+    }
+'''
+
+
+def verify_susfs_input_hook_guards(source: Path) -> None:
+    """Ensure kprobe-only input teardown is never called under CONFIG_KSU_SUSFS."""
+    path = source / 'kernel/runtime/ksud_integration.c'
+    if path.is_symlink() or not path.is_file():
+        return
+    from ensure_susfs_headers import without_comments
+    code = without_comments(path.read_text(encoding='utf-8'))
+    if 'void ksu_stop_input_hook_runtime(void)' not in code:
+        return
+    # Track (active_under_susfs, known_susfs_truth_value_or_None) per #if level.
+    stack: list[tuple[bool, bool | None]] = [(True, None)]
+    susfs_lines: list[str] = []
+    for line in code.splitlines():
+        directive = re.match(r'^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$', line)
+        if directive:
+            kind, expr = directive[1], directive[2].strip()
+            current = stack[-1][0]
+            if kind == 'ifdef':
+                stack.append((current, True if expr == 'CONFIG_KSU_SUSFS' else None))
+            elif kind == 'ifndef':
+                stack.append((False, False) if expr == 'CONFIG_KSU_SUSFS' else (current, None))
+            elif kind == 'if':
+                excluded = bool(re.search(r'!\s*defined\s*\(\s*CONFIG_KSU_SUSFS\s*\)', expr))
+                stack.append((False, False) if excluded else (current, None))
+            elif kind == 'else' and len(stack) > 1:
+                parent_active = stack[-2][0]
+                known = stack[-1][1]
+                if known is None:
+                    stack[-1] = (parent_active, None)
+                else:
+                    stack[-1] = (parent_active and not known, not known)
+            elif kind == 'elif' and len(stack) > 1:
+                parent_active = stack[-2][0]
+                excluded = bool(re.search(r'!\s*defined\s*\(\s*CONFIG_KSU_SUSFS\s*\)', expr))
+                stack[-1] = (False, False) if excluded else (parent_active, None)
+            elif kind == 'endif' and len(stack) > 1:
+                stack.pop()
+            continue
+        if stack[-1][0]:
+            susfs_lines.append(line)
+    if re.search(r'\bksu_stop_input_hook_runtime\s*\(', '\n'.join(susfs_lines)):
+        raise ValueError('SUSFS input hook handler calls ksu_stop_input_hook_runtime without !CONFIG_KSU_SUSFS guard')
+
+
+def adapt_volumeup_input_hook(source: Path, *, reverse: bool = False) -> None:
+    relative = 'kernel/runtime/ksud_integration.c'
+    path = source / relative
+    if path.is_symlink() or not path.is_file():
+        return
+    official = git(source, 'show', 'HEAD:' + relative)
+    if NATIVE_VOLUMEUP_BLOCK not in official:
+        return
+    current = path.read_text(encoding='utf-8')
+    if reverse:
+        if current.count(GUARDED_VOLUMEUP_BLOCK) == 1:
+            path.write_text(current.replace(GUARDED_VOLUMEUP_BLOCK, NATIVE_VOLUMEUP_BLOCK, 1),
+                            encoding='utf-8', newline='\n')
+            git(source, 'add', '--', relative)
+    else:
+        volumedown_guard = '#ifndef CONFIG_KSU_SUSFS\n            if (is_volumedown_enough(volumedown_pressed_count)) {'
+        if volumedown_guard in current and current.count(NATIVE_VOLUMEUP_BLOCK) == 1:
+            path.write_text(current.replace(NATIVE_VOLUMEUP_BLOCK, GUARDED_VOLUMEUP_BLOCK, 1),
+                            encoding='utf-8', newline='\n')
+            git(source, 'add', '--', relative)
+
+
+def resolve_late_load_execve_stop(source: Path, *, reverse: bool = False) -> bool:
+    """Keep upstream's late-load execve stop inside the kprobe-only SUSFS guard."""
+    relative = 'kernel/core/init.c'
+    paths = git(source, 'diff', '--name-only', '--diff-filter=U').splitlines()
+    if relative not in paths:
+        return False
+    path = source / relative
+    if path.is_symlink() or not path.is_file():
+        return False
+    text = path.read_text(encoding='utf-8')
+    conflict = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
+                          r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
+    matches = list(conflict.finditer(text))
+    if len(matches) != 1 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 1:
+        return False
+    match = matches[0]
+    ours, base, theirs = match.groups()
+    guard_open = '#if !defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KPROBES)\n'
+    stop_call = '\t\tksu_stop_ksud_execve_hook();\n'
+    init_call = '\t\tksu_syscall_hook_manager_init();\n'
+    prefix = '\t\tksu_allowlist_init();\n\t\tksu_load_allow_list();\n\n'
+    if not text[:match.start()].endswith(prefix):
+        return False
+    if not reverse:
+        if ((ours, base, theirs) != (stop_call, '', guard_open)
+                or not text[match.end():].startswith(init_call + '#endif\n')):
+            return False
+        replacement = guard_open + stop_call
+    else:
+        if ((ours, base, theirs) != (guard_open + stop_call, guard_open, '')
+                or not text[match.end():].startswith(init_call)):
+            return False
+        replacement = stop_call
+    updated = text[:match.start()] + replacement + text[match.end():]
+    if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+        return False
+    path.write_text(updated, encoding='utf-8', newline='\n')
+    git(source, 'add', '--', relative)
+    return True
+
+
 def apply_next_port(source: Path, *, name: str = 'next-susfs23') -> None:
     if name not in ('next-susfs23', 'official-susfs23', 'next-susfs23-stable', 'official-susfs23-stable', 'kow-susfs23'):
         raise ValueError('Unsupported reviewed SUSFS compatibility port')
@@ -281,6 +418,7 @@ def apply_next_port(source: Path, *, name: str = 'next-susfs23') -> None:
             from ensure_official_init_compat import ensure_official_init_compat
             ensure_official_init_compat(source)
         verify_native_policy_generation(source)
+        verify_susfs_input_hook_guards(source)
 
     if name == 'kow-susfs23':
         from kow_susfs_compat import apply_reviewed_kow_port
@@ -294,6 +432,8 @@ def apply_next_port(source: Path, *, name: str = 'next-susfs23') -> None:
                               capture_output=True, timeout=120)
 
     def apply_three_way(checked, *, reverse=False):
+        if reverse and name == 'next-susfs23':
+            adapt_volumeup_input_hook(checked, reverse=True)
         args = ('--reverse',) if reverse else ()
         applied = call(checked, 'apply', *args, '--3way', str(patch))
         unmerged = call(checked, 'ls-files', '--unmerged')
@@ -303,11 +443,14 @@ def apply_next_port(source: Path, *, name: str = 'next-susfs23') -> None:
         if not unmerged.stdout.strip():
             if applied.returncode:
                 raise ValueError(f'Reviewed SUSFS {direction} patch application failed')
+            if not reverse and name == 'next-susfs23':
+                adapt_volumeup_input_hook(checked, reverse=False)
             return
         # Run every applicable rule even when another file has already been
         # resolved. The index, not Git's exit status, decides what remains.
         resolve_policy_sid_addition(checked, reverse=reverse)
         if name == 'next-susfs23':
+            resolve_late_load_execve_stop(checked, reverse=reverse)
             from susfs_setprocattr_compat import resolve_setprocattr
             resolve_setprocattr(checked, reverse=reverse)
         remaining = call(checked, 'diff', '--name-only', '--diff-filter=U')
@@ -316,6 +459,8 @@ def apply_next_port(source: Path, *, name: str = 'next-susfs23') -> None:
         paths = remaining.stdout.decode('utf-8', errors='replace').splitlines()
         if paths:
             raise ValueError(f'Reviewed SUSFS {direction} merge needs adaptation: ' + ', '.join(paths))
+        if not reverse and name == 'next-susfs23':
+            adapt_volumeup_input_hook(checked, reverse=False)
 
     if call(source, 'apply', '--reverse', '--check', str(patch)).returncode == 0:
         verify()

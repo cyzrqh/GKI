@@ -112,6 +112,43 @@ class OfficialSourceFetchTests(unittest.TestCase):
         self.assertEqual(1, run.call_count)
         self.assertNotIn('secret-token', str(error.exception))
 
+    def test_seed_cache_accelerates_fetch_and_prunes_unreferenced_seed_objects(self):
+        remote, reference = self.history()
+        decoy = self.root / 'decoy'
+        decoy.mkdir()
+        git(decoy, 'init', '--quiet')
+        git(decoy, 'config', 'user.name', 'Seed')
+        git(decoy, 'config', 'user.email', 'seed@example.com')
+        (decoy / 'unrelated.txt').write_text('unreferenced seed blob\n', encoding='utf-8')
+        git(decoy, 'add', 'unrelated.txt')
+        git(decoy, 'commit', '--quiet', '-m', 'decoy')
+        decoy_blob = git(decoy, 'rev-parse', 'HEAD:unrelated.txt')
+        cache = self.root / 'seed-cache'
+
+        def cold_archive_seed(source):
+            git(source, 'fetch', '--quiet', '--no-tags', str(decoy), '+refs/heads/*:refs/gki-seed/archive/*')
+
+        def controlled_fetch(source, pinned):
+            git(source, 'fetch', '--quiet', '--tags', '--force', str(remote), pinned)
+
+        first = self.root / 'first'
+        with patch.object(fetcher, '_fetch_archive_seed', side_effect=cold_archive_seed) as archive_network, \
+                patch.object(fetcher, 'fetch_history', side_effect=controlled_fetch):
+            identity = fetcher.fetch_source(first, reference, seed_cache=cache)
+        self.assertEqual(1, archive_network.call_count)
+        self.assertEqual(2, identity['git_count'])
+        self.assertEqual('', git(first, 'for-each-ref', 'refs/gki-seed'))
+        with self.assertRaises(SnapshotError):
+            git(first, 'cat-file', '-e', decoy_blob)
+        self.assertEqual(reference, git(cache / 'SukiSU.git', 'rev-parse', 'refs/gki-seed/' + reference))
+
+        second = self.root / 'second'
+        with patch.object(fetcher, '_fetch_archive_seed') as archive_network, \
+                patch.object(fetcher, 'fetch_history', side_effect=controlled_fetch):
+            warm = fetcher.fetch_source(second, reference, seed_cache=cache)
+        archive_network.assert_not_called()
+        self.assertEqual(identity, warm)
+
 
 class OfficialSourceWorkflowTests(unittest.TestCase):
     def test_gki_oplus_and_prebuild_share_the_host_aware_pinned_checkout(self):

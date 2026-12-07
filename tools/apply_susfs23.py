@@ -165,6 +165,10 @@ def verify_native_nova_selinux(repository: Path, core: str) -> bool:
     before, after = native_label_hook.findall(original.stdout), native_label_hook.findall(current)
     if len(before) != 1 or after != before:
         raise ValueError('Nova must retain its native SELinux inode label authorization and audit path')
+    for symbol in ('cap_capable', 'audit_log_n_untrustedstring', 'security_validate_transition'):
+        lookup = f'{symbol}_fn = find_kernel_symbol_exact("{symbol}");'
+        if lookup in original.stdout and current.count(lookup) != 1:
+            raise ValueError('Nova SELinux inode label hooks lost native kallsyms resolution for ' + symbol)
     calls = re.findall(r'\bksu_lsm_(?:un)?hook\(\s*&([a-z_]+)\s*\)', strip_comments_and_literals(current))
     lifecycle = re.findall(r'\bksu_lsm_hook_(init|exit)\s*\(\s*\)', strip_comments_and_literals(core))
     if calls != ['selinux_inode_setxattr_hook'] * 3 or lifecycle != ['init', 'exit']:
@@ -420,6 +424,127 @@ def resolve_whitespace_additions(repository: Path, allowed_paths: tuple[str, ...
     return git(repository, 'add', '--', *paths).returncode == 0
 
 
+NOVA_INIT_INCLUDES_BASE = '#include "hook/syscall_hook_manager.h"\n#include "hook/lsm_hook.h"\n'
+NOVA_INIT_INCLUDES_OURS = '#include "hook/syscall_event_bridge.h"\n' + NOVA_INIT_INCLUDES_BASE
+NOVA_INIT_LATE_BASE = '        ksu_syscall_hook_manager_init();\n'
+NOVA_INIT_LATE_OURS = '        ksu_stop_ksud_execve_hook();\n' + NOVA_INIT_LATE_BASE
+NOVA_INIT_LATE_THEIRS = ('    ksu_extension_init();\n'
+                         '    ksu_extension_register_all();\n'
+                         '    ksu_extension_apply_forced();\n')
+NOVA_HIDE_DUMP_AV = '''    security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
+    if (!security_dump_masked_av_fn) {
+        pr_warn("security_dump_masked_av not found!\\n");
+    }
+    context_struct_compute_av_fn = find_kernel_symbol_exact("context_struct_compute_av");
+    if (!context_struct_compute_av_fn) {
+        pr_warn("context_struct_compute_av not found!\\n");
+    }
+'''
+NOVA_HIDE_KALLSYMS = '''    cap_capable_fn = find_kernel_symbol_exact("cap_capable");
+    if (!cap_capable_fn) {
+        pr_warn("cap_capable not found!\\n");
+    }
+    audit_log_n_untrustedstring_fn = find_kernel_symbol_exact("audit_log_n_untrustedstring");
+    if (!audit_log_n_untrustedstring_fn) {
+        pr_warn("audit_log_n_untrustedstring not found!\\n");
+    }
+    security_validate_transition_fn = find_kernel_symbol_exact("security_validate_transition");
+    if (!security_validate_transition_fn) {
+        pr_warn("security_validate_transition not found!\\n");
+    }
+'''
+NOVA_HIDE_CONTEXT_WRITE = '''    context_write = &selinux_write_op[SEL_CONTEXT];
+    pr_info("selinux_hide: context_write: 0x%lx [%pSb]\\n", (unsigned long)*context_write, *context_write);
+    write_op_fn my = my_write_context;
+    orig_context_write = *context_write;
+    // Keep backup once hooks may run, including failed enable attempts
+'''
+NOVA_HIDE_DIRECT_COMMENT = (
+    '    // The paired SUSFS kernel connects context, access, and procattr directly.\n'
+    "    // Keep Nova's independent inode label operation and its native fallback.\n"
+)
+
+
+def resolve_nova_port_conflicts(repository: Path, *, reverse: bool = False) -> bool:
+    """Adapt Nova's reviewed SUSFS direct-hook port across upstream init and kallsyms updates."""
+    conflict = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
+                          r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
+    unmerged = git(repository, 'diff', '--name-only', '--diff-filter=U').stdout.splitlines()
+    changed = False
+
+    if not reverse:
+        if 'kernel/core/init.c' in unmerged:
+            path = repository / 'kernel/core/init.c'
+            text = path.read_text(encoding='utf-8')
+            matches = list(conflict.finditer(text))
+            if (len(matches) != 2 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 2
+                    or matches[0].groups() != (NOVA_INIT_INCLUDES_OURS, NOVA_INIT_INCLUDES_BASE, '')
+                    or matches[1].groups() != (NOVA_INIT_LATE_OURS, NOVA_INIT_LATE_BASE, NOVA_INIT_LATE_THEIRS)):
+                return False
+            updated = (text[:matches[0].start()] + text[matches[0].end():matches[1].start()]
+                       + NOVA_INIT_LATE_THEIRS + text[matches[1].end():])
+            if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+                return False
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            if git(repository, 'add', '--', 'kernel/core/init.c').returncode:
+                return False
+            changed = True
+        if 'kernel/feature/selinux_hide.c' in unmerged:
+            path = repository / 'kernel/feature/selinux_hide.c'
+            text = path.read_text(encoding='utf-8')
+            matches = list(conflict.finditer(text))
+            expected_ours = NOVA_HIDE_DUMP_AV + '\n' + NOVA_HIDE_KALLSYMS + '\n' + NOVA_HIDE_CONTEXT_WRITE
+            expected_base = NOVA_HIDE_DUMP_AV + '\n' + NOVA_HIDE_CONTEXT_WRITE
+            if (len(matches) != 2 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 2
+                    or matches[0].groups() != ('#include "hook/lsm_hook.h"\n#include "util.h"\n',
+                                               '#include "hook/lsm_hook.h"\n', '')
+                    or matches[1].groups() != (expected_ours, expected_base, NOVA_HIDE_DIRECT_COMMENT)):
+                return False
+            updated = (text[:matches[0].start()] + '#include "util.h"\n'
+                       + text[matches[0].end():matches[1].start()]
+                       + NOVA_HIDE_KALLSYMS + '\n' + NOVA_HIDE_DIRECT_COMMENT
+                       + text[matches[1].end():])
+            if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+                return False
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            if git(repository, 'add', '--', 'kernel/feature/selinux_hide.c').returncode:
+                return False
+            changed = True
+        return changed
+
+    head_init = git(repository, 'show', 'HEAD:kernel/core/init.c')
+    if head_init.returncode == 0 and NOVA_INIT_INCLUDES_OURS in head_init.stdout and 'kernel/core/init.c' not in unmerged:
+        path = repository / 'kernel/core/init.c'
+        text = path.read_text(encoding='utf-8')
+        late_anchor = '        ksu_dynamic_manager_load();\n\n' + NOVA_INIT_LATE_BASE
+        late_restored = '        ksu_dynamic_manager_load();\n\n' + NOVA_INIT_LATE_OURS
+        if text.count(NOVA_INIT_INCLUDES_BASE) == 1 and text.count(late_anchor) == 1:
+            updated = text.replace(NOVA_INIT_INCLUDES_BASE, NOVA_INIT_INCLUDES_OURS, 1).replace(
+                late_anchor, late_restored, 1)
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            changed = True
+    if 'kernel/feature/selinux_hide.c' in unmerged:
+        path = repository / 'kernel/feature/selinux_hide.c'
+        text = path.read_text(encoding='utf-8')
+        matches = list(conflict.finditer(text))
+        expected_ours = NOVA_HIDE_KALLSYMS + '\n' + NOVA_HIDE_DIRECT_COMMENT
+        expected_theirs = NOVA_HIDE_DUMP_AV + '\n' + NOVA_HIDE_CONTEXT_WRITE
+        restored_enable = NOVA_HIDE_DUMP_AV + '\n' + NOVA_HIDE_KALLSYMS + '\n' + NOVA_HIDE_CONTEXT_WRITE
+        if (len(matches) != 2 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 2
+                or matches[0].groups() != ('#include "util.h"\n', '', '#include "hook/lsm_hook.h"\n')
+                or matches[1].groups() != (expected_ours, NOVA_HIDE_DIRECT_COMMENT, expected_theirs)):
+            return False
+        updated = (text[:matches[0].start()] + '#include "hook/lsm_hook.h"\n#include "util.h"\n'
+                   + text[matches[0].end():matches[1].start()] + restored_enable + text[matches[1].end():])
+        if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+            return False
+        path.write_text(updated, encoding='utf-8', newline='\n')
+        if git(repository, 'add', '--', 'kernel/feature/selinux_hide.c').returncode:
+            return False
+        changed = True
+    return changed
+
+
 def apply_three_way_port(repository: Path, candidates: list[Path]) -> bool | None:
     """Accept only an actual conflict-free, reversible merge in a separate clone."""
     from snapshot_ksu_source import temporary_directory
@@ -431,10 +556,16 @@ def apply_three_way_port(repository: Path, candidates: list[Path]) -> bool | Non
         if unmerged.returncode:
             return False
         if not unmerged.stdout.strip():
-            return applied.returncode == 0
+            if applied.returncode != 0:
+                return False
+            if reverse and candidate.name == 'sukisu-susfs23-nova.patch':
+                resolve_nova_port_conflicts(checked, reverse=True)
+            return True
         # Both can occur together: an upstream inode-init addition beside a
         # whitespace hunk, and a new policy sequence beside the SUSFS SID hook.
         resolve_policy_sid_addition(checked, reverse=reverse)
+        if candidate.name == 'sukisu-susfs23-nova.patch':
+            resolve_nova_port_conflicts(checked, reverse=reverse)
         unmerged = git(checked, 'ls-files', '--unmerged')
         return not unmerged.returncode and (not unmerged.stdout.strip()
             or resolve_whitespace_additions(checked, patch_files(candidate)))

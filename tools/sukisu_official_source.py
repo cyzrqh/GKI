@@ -11,6 +11,7 @@ import hashlib
 from http.client import HTTPException
 import json
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
@@ -20,6 +21,7 @@ from resolve_build_sources import (NoRedirect, SourceResolutionError, SHA,
 
 API = SUKISU_OFFICIAL_ORIGIN + '/api/v1/repos/' + SUKISU_OFFICIAL_REPOSITORY
 MAX_RESPONSE = 8 * 1024 * 1024
+TRANSIENT_HTTP = frozenset((408, 429, 500, 502, 503, 504))
 
 
 def _request(resource: str, *, missing: bool = False, timeout: int = 60,
@@ -27,21 +29,32 @@ def _request(resource: str, *, missing: bool = False, timeout: int = 60,
     if resource and (not resource.startswith('/') or any(c in resource for c in '\r\n#')):
         raise SourceResolutionError('Invalid official SukiSU source resource')
     url = API + resource
-    request = Request(url, headers={'Accept': 'application/json', 'User-Agent': 'gki-source-resolver'})
-    try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
-            if response.status != 200 or response.geturl() != url:
-                raise SourceResolutionError('Official SukiSU source returned an unexpected URL or status')
-            raw = response.read(max_response + 1)
-            if len(raw) > max_response:
-                raise SourceResolutionError('Official SukiSU source response is too large')
-            return json.loads(raw), response.headers.get('X-Total-Count')
-    except HTTPError as error:
-        if missing and error.code == 404:
-            return None
-        raise SourceResolutionError('Official SukiSU source lookup failed (HTTP ' + str(error.code) + ')') from None
-    except (URLError, HTTPException, OSError, ValueError) as error:
-        raise SourceResolutionError('Official SukiSU source lookup failed') from error
+    for attempt in range(3):
+        request = Request(url, headers={'Accept': 'application/json', 'User-Agent': 'gki-source-resolver'})
+        try:
+            with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+                if response.status != 200 or response.geturl() != url:
+                    raise SourceResolutionError('Official SukiSU source returned an unexpected URL or status')
+                raw = response.read(max_response + 1)
+                if len(raw) > max_response:
+                    raise SourceResolutionError('Official SukiSU source response is too large')
+                return json.loads(raw), response.headers.get('X-Total-Count')
+        except HTTPError as error:
+            code = error.code
+            error.close()
+            if missing and code == 404:
+                return None
+            if code in TRANSIENT_HTTP and attempt < 2:
+                time.sleep(attempt + 1)
+                continue
+            raise SourceResolutionError('Official SukiSU source lookup failed (HTTP ' + str(code) + ')') from None
+        except ValueError as error:
+            raise SourceResolutionError('Official SukiSU source lookup failed') from error
+        except (URLError, HTTPException, OSError) as error:
+            if attempt < 2:
+                time.sleep(attempt + 1)
+                continue
+            raise SourceResolutionError('Official SukiSU source lookup failed') from error
 
 
 def _read(resource: str, *, missing: bool = False) -> dict | None:

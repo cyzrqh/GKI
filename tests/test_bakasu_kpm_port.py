@@ -682,6 +682,48 @@ class BakaKpmPortTests(unittest.TestCase):
         self.assertEqual(changed, (self.source / self.relative).read_bytes())
         self.assertFalse((self.source / self.new_path).exists())
 
+    def test_superseded_navigation_bar_delegation_preserves_upstream_and_verifies_port(self):
+        nav_base = (b'fun NavigationBar() {\n'
+                    b'    FloatingBottomBar {\n'
+                    b'        FloatingBottomBarItem(\n'
+                    b'            modifier = Modifier.defaultMinSize(minWidth = 76.dp),\n'
+                    b'        )\n'
+                    b'    }\n'
+                    b'}\n')
+        nav_ported = nav_base.replace(port.OLD_TAB_WIDTH.encode(), port.NEW_TAB_WIDTH.encode(), 1)
+        self.write(port.NAVIGATION_BAR, nav_base)
+        self.command('add', '.')
+        self.commit('base navigation bar')
+        self.write(port.NAVIGATION_BAR, nav_ported)
+        nav_patch = (self.command('diff', '--full-index', '--', port.NAVIGATION_BAR) + '\n').encode()
+        self.write(port.NAVIGATION_BAR, nav_base)
+        base_dir = self.directory / 'tools/patches/bakasu-kpm-base'
+        base_dir.mkdir(parents=True, exist_ok=True)
+        (base_dir / (port.digest(nav_base) + '.source')).write_bytes(nav_base)
+        full_patch = self.patch + nav_patch
+        self.patch_file.write_bytes(full_patch)
+        self.manifest['files'].append({
+            'path': port.NAVIGATION_BAR, 'kind': 'update',
+            'before_sha256': port.digest(nav_base),
+            'after_sha256': port.digest(nav_ported), 'after_size': len(nav_ported),
+        })
+        self.manifest['patch']['size'] = len(full_patch)
+        self.manifest['patch']['sha256'] = port.digest(full_patch)
+        self.config.write_text(json.dumps(self.manifest), encoding='utf-8')
+        nav_head = (b'fun NavigationBar() {\n'
+                    b'    FloatingNavigationBar(\n'
+                    b'        items = destinations,\n'
+                    b'    )\n'
+                    b'}\n')
+        self.write(port.NAVIGATION_BAR, nav_head)
+        self.command('add', '.')
+        self.reference = self.commit('upstream FloatingNavigationBar refactor')
+        receipt = port.restore_bakasu_kpm(self.source, self.reference)
+        self.assertEqual(nav_head, (self.source / port.NAVIGATION_BAR).read_bytes())
+        self.assertEqual(port.digest(nav_head), receipt['files'][port.NAVIGATION_BAR]['after_sha256'])
+        self.assertEqual(receipt, port.verify_bakasu_kpm_port(self.source, self.reference))
+        self.assertEqual(receipt, port.verify_bakasu_kpm_port(self.source, self.reference, scope='manager'))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -150,6 +150,39 @@ class NativeSelinuxQueryTests(unittest.TestCase):
             self.assertEqual((), compat.integrate(self.root, self.root, 'SukiSU'))
             self.assertEqual(current, (self.root / compat.HIDE).read_text('utf-8'))
 
+    def test_util_header_avc_compat_macro_passes_only_when_selected_header_matches_head(self):
+        util_macros = ('#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)\n'
+                       '#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)\n'
+                       '#else\n'
+                       '#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)\n'
+                       '#endif\n')
+        util_path = self.root / 'kernel/include/util.h'
+        util_path.parent.mkdir(parents=True, exist_ok=True)
+        util_path.write_text(util_macros, encoding='utf-8')
+        native = ('#include "util.h"\n'
+                  + ULTRA.replace('#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)\n', '')
+                         .replace('#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)\n', ''))
+        current = direct_port(native)
+
+        def fake_git(_source, *args):
+            if args == ('show', 'HEAD:' + compat.HIDE):
+                return subprocess.CompletedProcess([], 0, native, '')
+            if args == ('diff', '--quiet', 'HEAD', '--', 'kernel/include/util.h'):
+                return subprocess.CompletedProcess([], 0, '', '')
+            raise AssertionError(args)
+
+        with patch.object(compat, 'source_git', side_effect=fake_git):
+            compat.verify_native_selinux_query(self.root, current)
+            util_path.write_text('#define ksu_avc_has_perm_compat(...) 0\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'real AVC permission helper'):
+                compat.verify_native_selinux_query(self.root, current)
+        util_path.write_text(util_macros, encoding='utf-8')
+        with patch.object(compat, 'source_git', side_effect=lambda _s, *args: (
+                subprocess.CompletedProcess([], 0, native, '') if args[0] == 'show'
+                else subprocess.CompletedProcess([], 1, '', ''))):
+            with self.assertRaisesRegex(ValueError, 'AVC helper header differs from selected HEAD'):
+                compat.verify_native_selinux_query(self.root, current)
+
 
 if __name__ == '__main__':
     unittest.main()

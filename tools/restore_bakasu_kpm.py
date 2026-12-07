@@ -130,7 +130,7 @@ def git(source: Path, *arguments: str, check: bool = True) -> bytes:
         raise KpmPortError('Cannot verify the local frozen BakaSU Git source') from None
     if check and result.returncode:
         operation = arguments[0] if arguments and arguments[0] in {
-            'apply', 'show', 'ls-tree', 'rev-parse', 'diff', 'status', 'ls-files',
+            'add', 'apply', 'show', 'ls-tree', 'rev-parse', 'diff', 'status', 'ls-files',
             'clone', 'checkout', 'hash-object', 'init', 'remote'} else 'command'
         raise KpmPortError(f'Exact BakaSU KPM Git validation failed ({operation}, exit {result.returncode})')
     return result.stdout if check else bytes((result.returncode,))
@@ -444,6 +444,37 @@ def materialized_patch(before: dict, after: dict) -> bytes:
     return ''.join(chunks).encode('utf-8')
 
 
+NAVIGATION_BAR = 'manager/app/src/main/java/org/bakasu/bakasu/ui/component/NavigationBar.kt'
+OLD_TAB_WIDTH = 'minWidth = 76.dp'
+NEW_TAB_WIDTH = 'minWidth = if (destinations.size > 4) 56.dp else 76.dp'
+
+
+def resolve_superseded_navigation_bar(checkout: Path) -> bool:
+    """Keep upstream's FloatingNavigationBar delegation when inline minWidth was removed."""
+    unmerged = [item.decode('utf-8') for item in git(
+        checkout, 'diff', '--name-only', '--diff-filter=U', '-z').split(b'\0') if item]
+    if unmerged != [NAVIGATION_BAR]:
+        return False
+    official = os.fsdecode(git(checkout, 'show', 'HEAD:' + NAVIGATION_BAR))
+    if 'FloatingNavigationBar(\n' not in official or 'FloatingBottomBarItem(' in official:
+        return False
+    target = safe_path(checkout, NAVIGATION_BAR)
+    text = target.read_text(encoding='utf-8')
+    conflict = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
+                          r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
+    matches = list(conflict.finditer(text))
+    if len(matches) != 1 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 1:
+        return False
+    ours, base, theirs = matches[0].groups()
+    if (OLD_TAB_WIDTH not in base
+            or base.replace(OLD_TAB_WIDTH, NEW_TAB_WIDTH, 1) != theirs
+            or text[:matches[0].start()] + ours + text[matches[0].end():] != official):
+        return False
+    target.write_bytes(official.encode('utf-8'))
+    git(checkout, 'add', '--', NAVIGATION_BAR)
+    return True
+
+
 def merge_port(source: Path, reference: str, manifest: dict, patch: bytes) -> dict:
     """A real conflict-free three-way merge preserves independent upstream edits.
 
@@ -473,12 +504,15 @@ def merge_port(source: Path, reference: str, manifest: dict, patch: bytes) -> di
             blob = hashlib.sha1(b'blob ' + str(len(data)).encode('ascii') + b'\0' + data).hexdigest()
             if os.fsdecode(git(checkout, 'hash-object', '-w', '--', str(base))).strip() != blob:
                 raise KpmPortError('Reviewed BakaSU KPM base differs from its Git blob identity')
-        if (git(checkout, 'apply', '--3way', '--whitespace=nowarn', str(prepared), check=False)[0]
-                or git(checkout, 'ls-files', '--unmerged').strip()):
+        applied = git(checkout, '-c', 'merge.conflictStyle=diff3', 'apply', '--3way',
+                      '--whitespace=nowarn', str(prepared), check=False)[0]
+        nav_superseded = bool(applied and resolve_superseded_navigation_bar(checkout))
+        if (applied and not nav_superseded) or git(checkout, 'ls-files', '--unmerged').strip():
             raise KpmPortError('BakaSU KPM changes conflict with upstream source; no source was changed')
-        paths = set(os.fsdecode(git(checkout, 'diff', '--name-only', 'HEAD', '-z')).strip('\0').split('\0'))
+        paths = {item for item in os.fsdecode(git(checkout, 'diff', '--name-only', 'HEAD', '-z')).split('\0') if item}
         expected = {item['path'] for item in manifest['files']}
-        if paths != expected or git(checkout, 'diff', '--summary', 'HEAD', '--', *sorted(
+        expected_changed = expected - ({NAVIGATION_BAR} if nav_superseded else set())
+        if paths != expected_changed or git(checkout, 'diff', '--summary', 'HEAD', '--', *sorted(
                 item['path'] for item in manifest['files'] if item['kind'] == 'update')).strip():
             raise KpmPortError('BakaSU KPM merge changed paths or modes outside its reviewed port')
         return {name: regular(safe_path(checkout, name), MAX_FILE) for name in expected}

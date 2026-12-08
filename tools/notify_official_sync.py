@@ -70,6 +70,18 @@ def validate_report(report: dict) -> None:
             or not {'official', 'catalog'} <= set(report['checks']) <= {'official', 'catalog', 'susfs', 'oplus'}
             or any(not isinstance(value, str) or value not in CHECK_STATES for value in report['checks'].values())):
         raise NotificationError('Notification requires a valid official-sync report')
+    if 'version_headline' in report:
+        headline = report['version_headline']
+        if (not isinstance(headline, str) or len(headline) > 240
+                or any(ord(char) < 32 or ord(char) == 127 for char in headline) or '@' in headline):
+            raise NotificationError('Notification version headline is invalid')
+    if 'version_summary' in report:
+        summary = report['version_summary']
+        if (not isinstance(summary, list) or len(summary) > 40
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 500
+                       or any(ord(char) < 32 or ord(char) == 127 for char in item) or '@' in item
+                       for item in summary)):
+            raise NotificationError('Notification version summary is invalid')
 
 
 def pull_number(value: str | int, repository: str) -> int:
@@ -159,11 +171,25 @@ def marker(state: str, digest: str) -> str:
 
 
 def comment_body(report: dict, repository: str, number: int, state: str, commit: str | None) -> str:
-    from official_sync_report import report_preview
+    from official_sync_report import report_preview, version_headline, version_summary_items
     owner, _ = validate_repository(repository)
-    lines = [marker(state, report['digest']), '', '@' + owner + ' ' + (
-        '发现新的官方源码或内核目录更新，等待你手动同步。' if state == 'pending' else '本次官方记录更新已同步到默认分支。'), '',
-        f'更新 PR：https://github.com/{repository}/pull/{number}', '']
+    headline = report.get('version_headline')
+    if headline is None and 'source_changes' in report:
+        headline = version_headline(report)
+    headline = headline.strip() if isinstance(headline, str) else ''
+    summary_items = report.get('version_summary')
+    if summary_items is None and 'source_changes' in report:
+        summary_items = version_summary_items(report)
+    if state == 'pending':
+        notice = (f'发现新的官方更新（{headline}），等待你手动同步。'
+                  if headline else '发现新的官方源码或内核目录更新，等待你手动同步。')
+    else:
+        notice = (f'本次官方记录更新（{headline}）已同步到默认分支。'
+                  if headline else '本次官方记录更新已同步到默认分支。')
+    lines = [marker(state, report['digest']), '', '@' + owner + ' ' + notice, '']
+    if summary_items:
+        lines.extend(['**本次更新版本：**', *('- ' + item for item in summary_items), ''])
+    lines.extend([f'更新 PR：https://github.com/{repository}/pull/{number}', ''])
     if state == 'pending':
         lines.extend(['手动同步：打开 **Actions → 检查并同步官方更新 → Run workflow**，将 **operation** 选择为 **同步官方更新**；也可以检查本 PR 的差异后手动合并。', ''])
     else:

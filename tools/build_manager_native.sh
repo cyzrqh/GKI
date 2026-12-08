@@ -7,6 +7,25 @@ source_dir="$(cd "$source_dir" && pwd -P)"
 cd "$source_dir"
 abis=$(python3 "$tools_dir/manager_full_native.py" abis --source "$source_dir")
 export CARGO_TARGET_DIR="$source_dir/target"
+export CARGO_NET_RETRY="${CARGO_NET_RETRY:-5}"
+retry_cmd() {
+  local max_attempts="$1"
+  local base_delay="$2"
+  shift 2
+  local attempt=1
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      return 1
+    fi
+    local delay=$((base_delay * attempt))
+    echo "::warning::Command failed on attempt ${attempt}/${max_attempts}; retrying in ${delay}s: $1" >&2
+    attempt=$((attempt + 1))
+    sleep "$delay"
+  done
+}
 if [ "$KSU_VARIANT" = SukiSU ]; then
   # Restore the upstream lock before the separate source integrity check.
   original_lock=$(mktemp)
@@ -57,7 +76,7 @@ for abi in $abis; do
     if [ "$KSU_VARIANT" = BakaSU ]; then cargo_cmd=(cargo +nightly); fi
     if [ "$arch" = riscv64 ]; then
       # Same pinned toolchain/standard-library build used by upstream Next.
-      rustup toolchain install nightly-2026-09-23 --profile minimal --component rust-src
+      retry_cmd 3 5 rustup toolchain install nightly-2026-09-23 --profile minimal --component rust-src
       cargo_cmd=(cargo +nightly-2026-09-23)
       if [ -f .github/riscv64-cargo.toml ]; then extra+=(--config .github/riscv64-cargo.toml); fi
       extra+=(-Z build-std=std,panic_abort)
@@ -65,20 +84,20 @@ for abi in $abis; do
       # this crate's lockfile. Cargo --locked rejects that native operation.
       locked=()
     else
-      rustup target add "$triple"
+      retry_cmd 3 5 rustup target add "$triple"
     fi
     builtins="$($compiler --print-resource-dir)/lib/linux/libclang_rt.builtins-${arch}-android.a"
     test -f "$builtins"
     if [ -f userspace/ksuinit/Cargo.toml ]; then
       echo "Building official $abi ksuinit with all original features."
-      RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
+      retry_cmd 2 10 env RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
         "${cargo_cmd[@]}" build "${locked[@]}" "${extra[@]}" --manifest-path userspace/ksuinit/Cargo.toml --target "$triple" --release
       mkdir -p "userspace/ksud/bin/$arch"
       cp "$CARGO_TARGET_DIR/$triple/release/ksuinit" "userspace/ksud/bin/$arch/ksuinit"
     fi
     echo "Building official $abi ksud with its full native asset set."
     "${cargo_cmd[@]}" clean --manifest-path userspace/ksud/Cargo.toml -p ksud --target "$triple" --release
-    RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
+    retry_cmd 2 10 env RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
       "${cargo_cmd[@]}" build "${locked[@]}" "${extra[@]}" --target "$triple" --release --manifest-path userspace/ksud/Cargo.toml
     daemon="$CARGO_TARGET_DIR/$triple/release/ksud"
     python3 - "$daemon" "$source_dir/userspace/ksud/bin/$arch" "$machine" <<'PY'

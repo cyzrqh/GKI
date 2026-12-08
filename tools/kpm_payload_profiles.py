@@ -29,8 +29,10 @@ BRIDGE_CONSTANTS = {
     'SUKISU_KPM_SUPERCALL_MAGIC3': 0x53554b494e544552,
     'SUKISU_KPM_ABI_VERSION': 2,
     'SUKISU_KPM_PROBE': 0,
-    'SUKISU_KPM_OUTPUT_MAX': 4096,
 }
+# SukiSU-Nova widened the userspace output buffer from 4096 to 8192 while
+# keeping the ABI-2 supercall handshake unchanged (commit 67d94d5d).
+BRIDGE_OUTPUT_MAX_VALUES = (4096, 8192)
 LEGACY_SYMBOLS = (
     'sukisu_kpm_load_module_path', 'sukisu_kpm_unload_module',
     'sukisu_kpm_num', 'sukisu_kpm_info', 'sukisu_kpm_list',
@@ -115,6 +117,12 @@ def _check_bridge(code: str, header: str) -> None:
     for name, expected in BRIDGE_CONSTANTS.items():
         if _constant(header, name) != expected:
             raise KPMProfileError('Unsupported KPM bridge ABI or framing tags; matching official payload is required')
+    if _constant(header, 'SUKISU_KPM_OUTPUT_MAX') not in BRIDGE_OUTPUT_MAX_VALUES:
+        raise KPMProfileError('Unsupported KPM bridge ABI or framing tags; matching official payload is required')
+    # SukiSU-Nova widened handler_t to `(const struct pt_regs *, long)` for
+    # Linux < 4.17 sys_truncate compatibility (commit ed4dafb5), passing a
+    # literal 0 second argument that __arm64_sys_truncate ignores.
+    bridge_call = r'fn\s*\(\s*&regs(?:\s*,\s*0)?\s*\)'
     patterns = [
         r'\blong\s+(?:__nocfi\s+)?sukisu_kpm_bridge\s*\([^;{}]*\)\s*\{',
         r'\bfind_kernel_symbol_exact\s*\(\s*"__arm64_sys_truncate"\s*\)',
@@ -124,8 +132,8 @@ def _check_bridge(code: str, header: str) -> None:
         r'\bregs\.regs\[\s*7\s*\]\s*=\s*SUKISU_KPM_SUPERCALL_MAGIC3\s*;',
         r'\bregs\.regs\[\s*8\s*\]\s*=\s*SUKISU_KPM_ABI_VERSION\s*;',
         r'\bregs\.regs\[\s*1\s*\]\s*=\s*SUKISU_KPM_PROBE\s*;',
-        r'\bif\s*\(\s*fn\s*\(\s*&regs\s*\)\s*!=\s*SUKISU_KPM_ABI_VERSION\s*\)\s*return\s+-EOPNOTSUPP\s*;',
-        r'\breturn\s+fn\s*\(\s*&regs\s*\)\s*;',
+        r'\bif\s*\(\s*' + bridge_call + r'\s*!=\s*SUKISU_KPM_ABI_VERSION\s*\)\s*return\s+-EOPNOTSUPP\s*;',
+        r'\breturn\s+' + bridge_call + r'\s*;',
     ]
     if not all(re.search(pattern, code, re.S) for pattern in patterns):
         raise KPMProfileError('Frozen KPM source has an unknown bridge implementation')

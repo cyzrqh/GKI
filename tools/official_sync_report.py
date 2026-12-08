@@ -399,6 +399,8 @@ def build_report(before_candidate, after_candidate, before_catalog, after_catalo
         'added_lts': [row for row in catalog['added'] if row['date'] == 'lts'],
     }
     report['source_commit_details'] = []
+    report['version_summary'] = version_summary_items(report)
+    report['version_headline'] = version_headline(report)
     report['summary_markdown'] = render_report(report)
     return report
 
@@ -452,6 +454,15 @@ def render_update_highlights(report: dict) -> list[str]:
     return ['', '### 更新要点', '', *lines] if lines else []
 
 
+def manager_display_name(name: str) -> str:
+    return 'SukiSU-Nova' if name == 'SukiSU' else name
+
+
+def _safe_plain(value: str) -> str:
+    cleaned = ''.join(' ' if ord(char) < 32 or ord(char) == 127 else char for char in value)
+    return ' '.join(cleaned.replace('@', '').split())
+
+
 def manager_version_label(row: dict | None) -> str:
     if row is None:
         return '此前未记录／本次未观测'
@@ -462,15 +473,48 @@ def manager_version_label(row: dict | None) -> str:
     return code(str(row['version_code']))
 
 
-def manager_selection(row: dict | None):
+def manager_ref_label(row: dict | None) -> str:
     if row is None:
-        return ('not-observed',)
+        return '此前未记录／本次未观测'
     if row['status'] == 'unavailable':
-        return ('unavailable',)
-    return (row['ref'], row['commit']) if row['ref'] is not None else None
+        return '官方尚未提供正式版'
+    ref, commit = row.get('ref'), row.get('commit')
+    short = commit[:8] if isinstance(commit, str) and SHA.fullmatch(commit) else None
+    if ref and short:
+        return f'{code(ref)} ({code(short)})'
+    if ref or short:
+        return code(ref or short)
+    return '未能确认引用'
 
 
-def render_manager_versions(observations: dict) -> list[str]:
+def _manager_endpoint(channel: str, row: dict | None) -> tuple[str, str]:
+    if row is None:
+        return '未记录', '未记录'
+    if row['status'] == 'unavailable':
+        return '无正式版', '无正式版'
+    ref, commit = row.get('ref'), row.get('commit')
+    short = commit[:8] if isinstance(commit, str) and SHA.fullmatch(commit) else None
+    version_code = str(row['version_code']) if row.get('status') == 'observed' and row.get('version_code') is not None else None
+    if channel == '正式版':
+        if ref and version_code:
+            return f'{_safe_plain(ref)} ({version_code})', f'{code(ref)} ({code(version_code)})'
+        if ref and short:
+            return _safe_plain(ref), f'{code(ref)} ({code(short)})'
+        if ref:
+            return _safe_plain(ref), code(ref)
+    if version_code and ref and short:
+        return version_code, f'{code(version_code)} ({code(ref)} {code(short)})'
+    if version_code:
+        return version_code, code(version_code)
+    if ref and short:
+        return f'{_safe_plain(ref)} {short}', f'{code(ref)} ({code(short)})'
+    if ref or short:
+        token = ref or short
+        return _safe_plain(token), code(token)
+    return '未确认', '未确认'
+
+
+def _changed_manager_rows(observations: dict) -> tuple[list[tuple[tuple[str, str], dict | None, dict | None]], bool]:
     old = {(row['source'], row['channel']): row for row in observations['before']}
     new = {(row['source'], row['channel']): row for row in observations['after']}
     changed, unresolved = [], False
@@ -487,13 +531,239 @@ def render_manager_versions(observations: dict) -> list[str]:
             unresolved = True
         elif previous != current:
             changed.append((key, before, after))
+    return changed, unresolved
+
+
+def _source_entry_label(entry: dict | None) -> tuple[str, str]:
+    if entry is None:
+        return '未记录', '未记录'
+    if entry.get('available') is False:
+        return '暂无', '暂无'
+    version = entry.get('version')
+    ref = entry.get('ref')
+    commit = entry.get('commit')
+    short = commit[:8] if isinstance(commit, str) and SHA.fullmatch(commit) else None
+    if version and short:
+        return _safe_plain(version), f'{code(version)} ({code(short)})'
+    if version:
+        return _safe_plain(version), code(version)
+    if ref and short:
+        return f'{_safe_plain(ref)} {short}', f'{code(ref)} ({code(short)})'
+    if ref or short:
+        token = ref or short
+        return _safe_plain(token), code(token)
+    return '未确认', '未确认'
+
+
+def _version_updates(report: dict) -> list[tuple[str, str]]:
+    """Return bounded (plain_headline_piece, markdown_bullet) pairs for actual updates."""
+    if not report.get('has_changes'):
+        return []
+    items: list[tuple[str, str]] = []
+    covered_manager_channels: set[tuple[str, str, str | None]] = set()
+    observations = report.get('manager_version_codes')
+    if isinstance(observations, dict) and isinstance(observations.get('before'), list) and isinstance(observations.get('after'), list):
+        changed, _ = _changed_manager_rows(observations)
+        for (source, channel), before, after in changed:
+            display = manager_display_name(source)
+            before_plain, before_md = _manager_endpoint(channel, before)
+            after_plain, after_md = _manager_endpoint(channel, after)
+            if after and after.get('ref') is not None:
+                covered_manager_channels.add((source, after['ref'], after.get('commit')))
+            if before is None:
+                items.append((f'{display} {channel} {after_plain}', f'{display} {channel}：首次收录 {after_md}'))
+            else:
+                items.append((f'{display} {channel} {after_plain}', f'{display} {channel}：{before_md} → {after_md}'))
+    for change in report.get('source_changes', []):
+        source, channel = change['source'], change['channel']
+        if source == 'SUSFS':
+            continue
+        after = change.get('after')
+        if channel == '正式版':
+            continue
+        if after and (source, after.get('ref'), after.get('commit')) in covered_manager_channels:
+            continue
+        if change.get('kind') == 'not-observed':
+            continue
+        display = manager_display_name(source)
+        before_plain, before_md = _source_entry_label(change.get('before'))
+        after_plain, after_md = _source_entry_label(after)
+        if change.get('kind') == 'first-observation':
+            items.append((f'{display} {channel} {after_plain}', f'{display} {channel}：首次收录 {after_md}'))
+        else:
+            items.append((f'{display} {channel} {after_plain}', f'{display} {channel}：{before_md} → {after_md}'))
+    susfs = report.get('susfs')
+    if isinstance(susfs, dict) and susfs.get('changed'):
+        candidates = susfs.get('candidates', [])
+        if candidates:
+            before_versions = sorted({row['before']['version'] for row in candidates if row.get('before')})
+            after_versions = sorted({row['after']['version'] for row in candidates if row.get('after')})
+            targets = [row['target'] for row in candidates]
+            version_plain = ' / '.join(_safe_plain(v) for v in after_versions)
+            version_md = ' / '.join(code(v) for v in after_versions)
+            if before_versions and before_versions != after_versions:
+                before_v_plain = ' / '.join(_safe_plain(v) for v in before_versions)
+                before_v_md = ' / '.join(code(v) for v in before_versions)
+                version_plain = f'{before_v_plain}→{version_plain}'
+                version_md = f'{before_v_md} → {version_md}'
+            pending_note = '，构建引用待适配' if susfs.get('pending') else ''
+            targets_md = '、'.join(code(t) for t in targets)
+            items.append((
+                f'SUSFS {version_plain} ({len(targets)}个内核分支)',
+                f'SUSFS：{version_md}（{len(targets)} 个内核分支：{targets_md}{pending_note}）',
+            ))
+        elif susfs.get('pins'):
+            after_versions = sorted({row['effective_version_after'] for row in susfs['pins'] if row.get('effective_version_after')})
+            version_plain = ' / '.join(_safe_plain(v) for v in after_versions) or '构建引用'
+            version_md = ' / '.join(code(v) for v in after_versions) or '构建引用'
+            items.append((f'SUSFS {version_plain}', f'SUSFS 构建引用更新：{version_md}'))
+    else:
+        susfs_changes = [item for item in report.get('source_changes', []) if item['source'] == 'SUSFS']
+        if susfs_changes:
+            targets = [item['channel'].removeprefix('gki-') for item in susfs_changes]
+            compat_version = report.get('compatibility', {}).get('after', {}).get('susfs_version')
+            ver_plain = (' ' + _safe_plain(compat_version)) if compat_version else ''
+            ver_md = (code(compat_version) + '，') if compat_version else ''
+            targets_md = '、'.join(code(t) for t in targets)
+            items.append((
+                f'SUSFS{ver_plain} ({len(targets)}个内核分支)',
+                f'SUSFS：{ver_md}{len(targets)} 个内核分支更新（{targets_md}）',
+            ))
+    catalog = report.get('catalog') or {}
+    details = report.get('catalog_details') or {}
+    added_versions = details.get('added_versions', [])
+    if added_versions:
+        kernels = [row['kernel'] for row in added_versions]
+        shown_plain = ' / '.join(_safe_plain(k) for k in kernels[:3]) + (f' 等{len(kernels)}个' if len(kernels) > 3 else '')
+        shown_md = '、'.join(code(row['android_version'] + '-' + row['kernel'] + '-' + row['date']) for row in added_versions[:4])
+        if len(added_versions) > 4:
+            shown_md += f' 等共 {len(added_versions)} 个'
+        items.append((f'GKI 新增 {shown_plain}', f'GKI 新增完整内核版本：{shown_md}'))
+    added_months = details.get('added_months', [])
+    if added_months:
+        shown_md = '、'.join(code(row['android_version'] + '-' + row['kernel'] + '-' + row['date']) for row in added_months[:3])
+        if len(added_months) > 3:
+            shown_md += f' 等共 {len(added_months)} 项'
+        items.append((f'GKI 补丁月份 +{len(added_months)}', f'GKI 既有内核新增补丁月份：{shown_md}'))
+    added_lts = details.get('added_lts', [])
+    if added_lts:
+        shown_md = '、'.join(code(row['android_version'] + '-' + row['kernel'] + '-' + row['date']) for row in added_lts[:3])
+        if len(added_lts) > 3:
+            shown_md += f' 等共 {len(added_lts)} 项'
+        items.append((f'GKI LTS +{len(added_lts)}', f'GKI 新增 LTS 记录：{shown_md}'))
+    updated_catalog = catalog.get('updated', [])
+    if updated_catalog:
+        shown_md = '、'.join(
+            code(row['after']['android_version'] + '-' + row['after']['kernel'] + '-' + row['after']['date'])
+            for row in updated_catalog[:3]
+        )
+        if len(updated_catalog) > 3:
+            shown_md += f' 等共 {len(updated_catalog)} 项'
+        items.append((f'GKI 目录修订 {len(updated_catalog)} 项', f'GKI 既有目录变更：{shown_md}'))
+    removed_catalog = catalog.get('removed', [])
+    if removed_catalog:
+        items.append((f'GKI 移除 {len(removed_catalog)} 条', f'GKI 移除目录记录：{len(removed_catalog)} 条'))
+    oplus = report.get('oplus')
+    if isinstance(oplus, dict) and oplus.get('changed'):
+        from oplus_cctv import label as oplus_label
+        updated_targets, pending_targets = [], []
+        for row in oplus.get('profiles', []):
+            before, after, candidate = row.get('before'), row['after'], row['observed_after']
+            actual_changed = before is None or any(before[k] != after[k] for k in ('kernel_ref', 'recipe_ref', 'recipe_sha256'))
+            pending_source = candidate['source_ref'] != after['kernel_ref']
+            pending_recipe = candidate['recipe_status'] == 'pending-adaptation'
+            if oplus.get('first_observation') and not (actual_changed or pending_source or pending_recipe):
+                continue
+            name = oplus_label(after)
+            if actual_changed:
+                updated_targets.append(name)
+            elif pending_source or pending_recipe:
+                ver = candidate.get('source_version') or after['kernel']
+                pending_targets.append((name, ver))
+        if updated_targets:
+            shown_plain = ' / '.join(_safe_plain(t) for t in updated_targets[:2]) + (f' 等{len(updated_targets)}项' if len(updated_targets) > 2 else '')
+            shown_md = '、'.join(code(t) for t in updated_targets[:3]) + (f' 等共 {len(updated_targets)} 项' if len(updated_targets) > 3 else '')
+            items.append((f'欧加真 {shown_plain}', f'欧加真内核源码/配方更新：{shown_md}'))
+        if pending_targets:
+            shown_md = '、'.join(f'{code(name)}（候选 {code(ver)} 待适配）' for name, ver in pending_targets[:3])
+            items.append((f'欧加真候选 {len(pending_targets)} 项待适配', f'欧加真候选更新：{shown_md}'))
+        new_recipes = oplus.get('new_recipes', [])
+        if new_recipes:
+            shown_md = '、'.join(code(row['after']['family'] + ' · ' + row['after']['kernel']) for row in new_recipes[:3])
+            items.append((f'欧加真新候选方案 {len(new_recipes)} 项', f'欧加真候选构建方案（未进入构建菜单）：{shown_md}'))
+    compat = report.get('compatibility') or {}
+    if compat.get('changed') and not (isinstance(susfs, dict) and susfs.get('changed')):
+        before_c, after_c = compat['before'], compat['after']
+        if before_c.get('susfs_version') != after_c.get('susfs_version'):
+            items.append((
+                f"构建基线 SUSFS {_safe_plain(after_c['susfs_version'])}",
+                f"构建兼容性基线 SUSFS 版本：{code(before_c['susfs_version'])} → {code(after_c['susfs_version'])}",
+            ))
+        else:
+            items.append(('构建兼容性基线变化', '构建兼容性基线引用发生变化'))
+    return items
+
+
+def version_summary_items(report: dict) -> list[str]:
+    bounded = []
+    for _, markdown in _version_updates(report):
+        item = markdown if len(markdown) <= 450 else markdown[:449] + '…'
+        bounded.append(item)
+    if len(bounded) > 30:
+        remaining = len(bounded) - 29
+        bounded = bounded[:29] + [f'其余 {remaining} 项变化见下方明细']
+    return bounded
+
+
+def version_headline(report: dict, *, limit: int = 100) -> str:
+    pieces = [plain for plain, _ in _version_updates(report) if plain]
+    if not pieces:
+        return ''
+    chosen: list[str] = []
+    for piece in pieces:
+        candidate = '；'.join((*chosen, piece))
+        if chosen and len(candidate) > limit:
+            remaining = len(pieces) - len(chosen)
+            suffix = f' 等 {remaining} 项'
+            base = '；'.join(chosen)
+            return base + suffix if len(base) + len(suffix) <= limit + 16 else base[:limit - 1] + '…'
+        chosen.append(piece)
+    text = '；'.join(chosen)
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def pr_title(report: dict) -> str:
+    default = 'Update official sources and GKI kernel catalog'
+    headline = report.get('version_headline') if isinstance(report, dict) else ''
+    if not isinstance(headline, str) or not headline.strip():
+        headline = version_headline(report, limit=90) if isinstance(report, dict) else ''
+    cleaned = _safe_plain(headline)
+    if not cleaned:
+        return default
+    title = 'Track updates: ' + cleaned
+    return title if len(title) <= 120 else title[:119] + '…'
+
+
+def manager_selection(row: dict | None):
+    if row is None:
+        return ('not-observed',)
+    if row['status'] == 'unavailable':
+        return ('unavailable',)
+    return (row['ref'], row['commit']) if row['ref'] is not None else None
+
+
+def render_manager_versions(observations: dict) -> list[str]:
+    changed, unresolved = _changed_manager_rows(observations)
     lines = []
     if changed:
         lines.extend(['', '### 本次变化的管理器版本', '',
-                      '| 管理器 | 类型 | 版本变化 |', '| --- | --- | --- |'])
+                      '| 管理器 | 类型 | 版本变化 | 版本标签 / 提交引用 |', '| --- | --- | --- | --- |'])
         for (name, channel), before, after in changed:
-            name = 'SukiSU-Nova' if name == 'SukiSU' else name
-            lines.append(f'| {name} | {channel} | {manager_version_label(before)} → {manager_version_label(after)} |')
+            name = manager_display_name(name)
+            lines.append(
+                f'| {name} | {channel} | {manager_version_label(before)} → {manager_version_label(after)} '
+                f'| {manager_ref_label(before)} → {manager_ref_label(after)} |'
+            )
     elif not unresolved:
         lines.extend(['', '本次无管理器正式版或测试版的版本变化。'])
     if unresolved:
@@ -618,15 +888,38 @@ def render_report(report: dict) -> str:
             label = '管理器 / SUSFS 官方源'
         value = report['checks'][key]
         lines.append('| ' + label + ' | ' + ('完成' if value == 'success' else '未完成（' + value + '），不能确认有无更新') + ' |')
+    summary_items = version_summary_items(report)
+    if summary_items:
+        lines.extend(['', '### 本次更新版本汇总', '', *('- ' + item for item in summary_items)])
     lines.extend(render_manager_versions(report['manager_version_codes']))
     lines.extend(render_update_highlights(report))
     if report['source_changes']:
         lines.extend(['', '### 发生变化的官方上游', ''])
+        susfs_candidates = {row['target']: row['after']['version']
+                            for row in report.get('susfs', {}).get('candidates', []) if row.get('after')}
         for name in sorted({item['source'] for item in report['source_changes']}):
             changes = [item for item in report['source_changes'] if item['source'] == name]
             note = '（此前未记录，本次首次收录）' if all(item['kind'] == 'first-observation' for item in changes) else ''
-            targets = ('：' + '、'.join(item['channel'].removeprefix('gki-') for item in changes)) if name == 'SUSFS' else ''
-            label = 'SukiSU-Nova' if name == 'SukiSU' else name
+            if name == 'SUSFS':
+                ver_tags = sorted({susfs_candidates[item['channel'].removeprefix('gki-')]
+                                   for item in changes if item['channel'].removeprefix('gki-') in susfs_candidates})
+                ver_prefix = (' ' + ' / '.join(code(v) for v in ver_tags)) if ver_tags else ''
+                targets = '：' + (ver_prefix.strip() + '（' if ver_prefix else '') + '、'.join(
+                    item['channel'].removeprefix('gki-') for item in changes
+                ) + ('）' if ver_prefix else '')
+            else:
+                parts = []
+                for item in changes:
+                    _, before_md = _source_entry_label(item.get('before'))
+                    _, after_md = _source_entry_label(item.get('after'))
+                    if item['kind'] == 'first-observation':
+                        parts.append(f"{item['channel']} {after_md}")
+                    elif item['kind'] == 'not-observed':
+                        parts.append(f"{item['channel']} 本次未观测")
+                    else:
+                        parts.append(f"{item['channel']} {before_md} → {after_md}")
+                targets = ('：' + '；'.join(parts)) if parts else ''
+            label = manager_display_name(name)
             lines.append('- [' + label + '](' + source_url(name) + ')' + note + targets)
     else:
         lines.extend(['', '官方源码观察记录无变化。' if report['checks']['official'] == 'success'

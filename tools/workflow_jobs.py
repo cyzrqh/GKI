@@ -196,7 +196,7 @@ python3 tools/official_sync_report.py --root . --base-ref HEAD \\
 python3 - <<'PY'
 import hashlib,json,os,pathlib,subprocess,sys
 sys.path.insert(0, 'tools')
-from official_sync_report import report_preview
+from official_sync_report import pr_title, report_preview
 path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'official-update.md'
 official_ok = os.environ['OFFICIAL_RESULT'] == 'success'
 catalog_ok = os.environ['CATALOG_RESULT'] == 'success'
@@ -229,9 +229,17 @@ manager_report = path.parent / 'manager-compatibility.md'
 if manager_report.is_file():
     body += '\\n\\n' + report_preview(manager_report.read_text(encoding='utf-8'))
 path.write_text(body,encoding='utf-8')
-with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+title = 'Update official sources and GKI kernel catalog'
+report_json = path.parent / 'official-sync-report.json'
+if report_json.is_file():
+    report_data = json.loads(report_json.read_text(encoding='utf-8'))
+    title = pr_title(report_data)
+    headline = report_data.get('version_headline') or ''
+    if headline:
+        (path.parent / 'official-update-summary.txt').write_text(headline + '\\n', encoding='utf-8')
+with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as output:
     changed = bool(diff or added)
-    output.write(f'has_updates={str(changed).lower()}\\nbody_path={path}\\nheads_marker={marker}\\ntitle=Update official sources and GKI kernel catalog\\n')
+    output.write(f'has_updates={str(changed).lower()}\\nbody_path={path}\\nheads_marker={marker}\\ntitle={title}\\n')
 PY
 '''},
             {'name': '检查更新分支归属和已有 PR', 'id': 'guard',
@@ -290,12 +298,28 @@ python3 tools/auto_merge_official_update.py --pull-request "$number" --base "$DE
                      'CATALOG_RESULT': '${{ steps.prepare-sources.outputs.catalog_result || steps.catalog.outcome }}',
                      'SUSFS_RESULT': '${{ steps.prepare-sources.outputs.susfs_result || steps.susfs.outcome }}',
                      'OPLUS_RESULT': '${{ steps.prepare-sources.outputs.oplus_result || steps.oplus.outcome }}'},
-             'run': '''if [ "$SYNC_MERGED" = true ]; then
-  printf '你手动触发的官方更新已同步：%s（提交 %s）。本次没有编译。\\n' "$PR_URL" "$SYNC_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+             'run': '''UPDATE_SUMMARY=""
+if [ -f "$RUNNER_TEMP/official-update-summary.txt" ]; then
+  UPDATE_SUMMARY="$(head -n 1 "$RUNNER_TEMP/official-update-summary.txt" | tr -d '\\r')"
+fi
+if [ "$SYNC_MERGED" = true ]; then
+  if [ -n "$UPDATE_SUMMARY" ]; then
+    printf '你手动触发的官方更新（%s）已同步：%s（提交 %s）。本次没有编译。\\n' "$UPDATE_SUMMARY" "$PR_URL" "$SYNC_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+  else
+    printf '你手动触发的官方更新已同步：%s（提交 %s）。本次没有编译。\\n' "$PR_URL" "$SYNC_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+  fi
 elif [ -n "$PR_URL" ]; then
-  printf '已发现官方更新，等待你手动同步：%s\\n' "$PR_URL" >> "$GITHUB_STEP_SUMMARY"
+  if [ -n "$UPDATE_SUMMARY" ]; then
+    printf '已发现官方更新（%s），等待你手动同步：%s\\n' "$UPDATE_SUMMARY" "$PR_URL" >> "$GITHUB_STEP_SUMMARY"
+  else
+    printf '已发现官方更新，等待你手动同步：%s\\n' "$PR_URL" >> "$GITHUB_STEP_SUMMARY"
+  fi
 elif [ -n "$EXISTING_PR" ]; then
-  printf '官方更新仍待同步，请查看校验或合并步骤：%s\\n' "$EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
+  if [ -n "$UPDATE_SUMMARY" ]; then
+    printf '官方更新仍待同步（%s），请查看校验或合并步骤：%s\\n' "$UPDATE_SUMMARY" "$EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
+  else
+    printf '官方更新仍待同步，请查看校验或合并步骤：%s\\n' "$EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
+  fi
 elif [ -n "$PENDING_MANAGERS" ] && [ "$PENDING_MANAGERS" != 0 ]; then
   printf '有 %s 个管理器版本仍待适配，继续使用已验证的版本。\\n' "$PENDING_MANAGERS" >> "$GITHUB_STEP_SUMMARY"
 elif [ "$OFFICIAL_RESULT" = success ] && [ "$CATALOG_RESULT" = success ] && [ "$SUSFS_RESULT" = success ] && [ "$OPLUS_RESULT" = success ] && [ "$HAS_UPDATES" = false ]; then

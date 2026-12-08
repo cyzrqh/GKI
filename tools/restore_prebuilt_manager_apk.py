@@ -27,9 +27,9 @@ from wait_manager_identity import GitHubReader
 
 INVALID_APK = (OSError, ValueError, RuntimeError, zipfile.BadZipFile, struct.error, zlib.error)
 MAX_DOWNLOADS = 4
-HISTORY_LIST_PAGES = 12
-HISTORY_SECONDS = 8
-HISTORY_REQUEST_SECONDS = 4
+HISTORY_LIST_PAGES = 24
+HISTORY_SECONDS = 60
+HISTORY_REQUEST_SECONDS = 25
 
 
 class HistoryExhausted(RuntimeError):
@@ -160,7 +160,7 @@ def main(argv=None) -> int:
             result = {'apk_version_cache_key': version_cache_key(selection, version)} if version is not None else {}
         else:
             consumer = workflow_consumer()
-            reader = GitHubReader(consumer['repository'], request_timeout=HISTORY_REQUEST_SECONDS, attempts=1)
+            reader = GitHubReader(consumer['repository'], request_timeout=HISTORY_REQUEST_SECONDS, attempts=2)
             result = restore(reader, cache=args.cache_dir, output=args.output_dir,
                              consumer=consumer, selection=selection, branch=args.branch, version=version)
     except INVALID_APK as error:

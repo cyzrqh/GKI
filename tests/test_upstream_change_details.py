@@ -121,6 +121,10 @@ class CommitDetailsTests(unittest.TestCase):
         result = details.parse_comparison('SukiSU', OLD, NEW, data)
         self.assertIn('补充 SELinux inode 初始化和失败回收', result['topics'])
         self.assertIn('修复 6.6.144 内核 ABI/BTF 兼容性', result['topics'])
+        susfs_data = {'commit': {'id': NEW}, 'compare_timeout': False,
+                      'commits': [{'id': NEW, 'title': 'KernelSU: Sync with upstream'}]}
+        susfs_result = details.parse_comparison('SUSFS', OLD, NEW, susfs_data)
+        self.assertIn('同步上游内核变更', susfs_result['topics'])
 
 
 class DetailedReportTests(unittest.TestCase):

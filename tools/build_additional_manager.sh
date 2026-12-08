@@ -97,7 +97,22 @@ bash "$build_tools/build_manager_native.sh" "$source_dir"
 
 cd "$manager_dir"
 echo 'Building the complete official-ABI release APK; signing is handled by the caller.'
-bash ./gradlew --no-daemon --stacktrace --build-cache assembleRelease -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"
+gradle_attempt=1
+while true; do
+  if bash ./gradlew --no-daemon --stacktrace \
+    -Dorg.gradle.internal.http.connectionTimeout=60000 \
+    -Dorg.gradle.internal.http.socketTimeout=60000 \
+    --build-cache assembleRelease -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"; then
+    break
+  fi
+  if [ "$gradle_attempt" -ge 2 ]; then
+    exit 1
+  fi
+  echo "::warning::Gradle assembleRelease failed on attempt ${gradle_attempt}/2; cleaning incomplete wrapper downloads and retrying in 10s." >&2
+  find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type f \( -name '*.part' -o -name '*.lck' \) -delete 2>/dev/null || true
+  gradle_attempt=$((gradle_attempt + 1))
+  sleep 10
+done
 
 python3 - "$manager_dir/app/build/outputs/apk/release" "$output_dir" "$build_tools" <<'PY'
 from pathlib import Path

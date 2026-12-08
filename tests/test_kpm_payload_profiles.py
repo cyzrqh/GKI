@@ -136,6 +136,21 @@ class KpmPayloadProfileTests(unittest.TestCase):
                     BRIDGE_HEADER.replace('UL', 'ULL') + '// comment\n')
         self.assertEqual(profiles.resolve_profile(self.source)['tag'], '0.14.0')
 
+    def test_nova_widened_output_buffer_and_zero_second_arg_stay_on_abi2_payload(self):
+        nova_source = BRIDGE_SOURCE.replace('fn(&regs)', 'fn(&regs, 0)')
+        nova_header = (
+            BRIDGE_HEADER.replace('OUTPUT_MAX 4096', 'OUTPUT_MAX 8192')
+            + '#define SUKISU_KPM_OP_CONFIG 11\n'
+        )
+        self.bridge(code=nova_source, header=nova_header)
+        release = profiles.resolve_profile(self.source)
+        self.assertEqual(release, profiles.load_bridge_release())
+        self.assertEqual(release['tag'], '0.14.0')
+
+        self.bridge(code=BRIDGE_SOURCE.replace('fn(&regs)', 'fn(&regs, 1)'), header=nova_header)
+        with self.assertRaisesRegex(ValueError, 'unknown bridge implementation'):
+            profiles.resolve_profile(self.source)
+
     def test_legacy_source_with_all_real_exported_hooks_keeps_original_payload(self):
         self.kpm.write_text(LEGACY_SOURCE, encoding='utf-8')
         self.assertEqual(profiles.resolve_profile(self.source)['tag'], '0.13.9')
@@ -152,7 +167,9 @@ class KpmPayloadProfileTests(unittest.TestCase):
                          ('0x53554b504d000002', '0x53554b504d000001'),
                          ('0x4b504d4252494447', '0x4b504d4252494448'),
                          ('0x53554b494e544552', '0x53554b494e544553'),
-                         ('PROBE 0', 'PROBE 1'), ('OUTPUT_MAX 4096', 'OUTPUT_MAX 8192')):
+                         ('PROBE 0', 'PROBE 1'),
+                         ('OUTPUT_MAX 4096', 'OUTPUT_MAX 2048'),
+                         ('OUTPUT_MAX 4096', 'OUTPUT_MAX 16384')):
             with self.subTest(constant=old):
                 self.bridge(header=BRIDGE_HEADER.replace(old, new))
                 with self.assertRaisesRegex(ValueError, 'Unsupported KPM bridge'):

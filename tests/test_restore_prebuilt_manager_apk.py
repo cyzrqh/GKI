@@ -15,7 +15,8 @@ from manager_lkm_jobs import KMIS
 from prebuilt_manager_history import (APK_ARTIFACT_PAGE_SIZE, APK_BUILD_RUN_PAGE_SIZE,
                                      APK_BUILD_WORKFLOWS, WORKFLOW_FILE, IdentityError,
                                      manager_apk_runs, named_artifacts, successful_runs)
-from restore_prebuilt_manager_apk import (HISTORY_LIST_PAGES, HistoryExhausted, HistoryReader,
+from restore_prebuilt_manager_apk import (HISTORY_LIST_PAGES, HISTORY_SECONDS,
+                                         HistoryExhausted, HistoryReader,
                                          main, restore, version_cache_key)
 from reusable_manager_apk import manager_selection
 from test_additional_managers import manifest
@@ -231,7 +232,7 @@ class ManagerApkHistoryTests(unittest.TestCase):
         with self.assertRaises(HistoryExhausted):
             bounded.get(path)
         self.assertEqual(len(reader.requests), HISTORY_LIST_PAGES)
-        with patch('restore_prebuilt_manager_apk.time.monotonic', side_effect=[0, 8]):
+        with patch('restore_prebuilt_manager_apk.time.monotonic', side_effect=[0, HISTORY_SECONDS]):
             bounded = HistoryReader(reader)
             with self.assertRaises(HistoryExhausted):
                 bounded.get(path)

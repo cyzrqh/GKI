@@ -1510,11 +1510,30 @@ jobs:
         set -euo pipefail
         sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         python3 -c "print('y\n' * 100)" | "$sdkmanager" --licenses > /dev/null
-        "$sdkmanager" 'platforms;android-37.0' 'platforms;android-36' 'build-tools;37.0.0' 'build-tools;36.1.0' 'ndk;29.0.14206865'
+        "$sdkmanager" 'platforms;android-37.2' 'platforms;android-37.0' 'platforms;android-36' 'build-tools;37.0.0' 'build-tools;36.1.0' 'ndk;29.0.14206865'
         if [ "$KSU_VARIANT" = BakaSU ]; then
           "$sdkmanager" 'build-tools;36.1.0' 'ndk;30.0.16248370'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
         else
+          declared_ndk=$(python3 - <<'PY'
+        from pathlib import Path
+        import re
+        for rel in ('manager-source/manager/gradle/libs.versions.toml', 'manager-source/manager/build.gradle.kts'):
+            path = Path(rel)
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding='utf-8', errors='replace')
+            match = re.search(r'(?m)^\s*ndk\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', text)
+            if not match:
+                match = re.search(r'androidCompileNdkVersion[^\n"]*"([0-9]+\.[0-9]+\.[0-9]+)"', text)
+            if match:
+                print(match.group(1))
+                break
+        PY
+        )
+          if [ -n "$declared_ndk" ] && [ "$declared_ndk" != '29.0.14206865' ]; then
+            "$sdkmanager" "ndk;$declared_ndk"
+          fi
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
         fi
       if: needs.prebuild-manager-sources.outputs[format('{0}_manager_adoption', matrix.slot)] == ''

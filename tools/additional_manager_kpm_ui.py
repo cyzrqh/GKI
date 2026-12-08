@@ -50,8 +50,10 @@ def render_kpm_templates(namespace: str, shell_api: str, theme_api: str = 'mater
 
 def _icon_imports(text: str, *styles: str) -> str:
     """Keep native import order while giving KPM its own chip icon."""
-    for style in styles:
-        line = 'import androidx.compose.material.icons.' + style + '.Memory'
+    lines = ['import androidx.compose.material.icons.Icons'] + [
+        'import androidx.compose.material.icons.' + style + '.Memory' for style in styles
+    ]
+    for line in lines:
         imports = list(re.finditer(r'^import .*$', text, re.M))
         if any(match[0] == line for match in imports):
             continue

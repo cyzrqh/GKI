@@ -966,8 +966,12 @@ class WorkflowTests(unittest.TestCase):
         cargo_save = next(s for s in steps if s.get('name') == '保存管理器 Cargo 依赖')
         self.assertIn("steps.manager-build.outcome != 'skipped'", cargo_save['if'])
         sdk = next(step for step in steps if step['name'] == '准备 Android SDK 与 NDK')['run']
+        self.assertIn("'platforms;android-37.2'", sdk)
+        self.assertIn("'platforms;android-37.0'", sdk)
         self.assertIn("'ndk;29.0.14206865'", sdk)
         self.assertIn("'ndk;30.0.16248370'", sdk)
+        self.assertIn('declared_ndk=', sdk)
+        self.assertIn('"$sdkmanager" "ndk;$declared_ndk"', sdk)
         self.assertLess(next(i for i, step in enumerate(steps) if step.get('id') == 'manager-rust-version'),
                         steps.index(cargo))
 

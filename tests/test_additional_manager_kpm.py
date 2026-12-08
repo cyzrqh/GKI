@@ -142,6 +142,53 @@ class AdditionalKpmTests(unittest.TestCase):
                     self.assertIn('BottomBarDestination.SuperUser -> SuperUserPager()', preview_text)
                     self.assertNotIn('GkiKpmScreen()', preview_text)
 
+    def test_miuix_symbol_bottom_bar_adds_missing_material_icons_import_in_order(self):
+        java = 'manager/app/src/main/java/me/weishu/kernelsu'
+        navigation = (
+            'package me.weishu.kernelsu.ui.component.bottombar\n\n'
+            'import androidx.compose.foundation.layout.widthIn\n'
+            'import androidx.compose.runtime.Composable\n'
+            'import top.yukonga.miuix.kmp.icon.MiuixIcons\n\n'
+            'enum class BottomBarDestination(\n) {\n'
+            '    Home(R.string.home, MiuixIcons.Symbol.HomeScreen.toImageVector()),\n'
+            '    SuperUser(R.string.superuser, MiuixIcons.Symbol.PrivacySecurity.toImageVector()),\n'
+            '    Module(R.string.module, MiuixIcons.Symbol.OuterScreenApps.toImageVector()),\n'
+            '    Setting(R.string.settings, MiuixIcons.Symbol.AppSettings.toImageVector())\n'
+            '}\n'
+        )
+        files = {
+            java + '/ui/MainActivity.kt': (
+                'package me.weishu.kernelsu.ui\n'
+                '    1 -> SuperUserPager()\n'
+                '    2 -> ModulePager()\n'
+                '    3 -> SettingPager()\n'
+            ),
+            java + '/ui/theme/Theme.kt': 'MaterialTheme(content = content)\n',
+            java + '/ui/util/KsuCli.kt': 'fun getRootShell() = nativeShell()\n',
+            java + '/ui/component/bottombar/BottomBarMiuix.kt': navigation,
+            java + '/ui/viewmodel/MainActivityViewModel.kt': 'const val PAGE_COUNT = 4\n',
+            'manager/app/src/main/res/values/strings.xml': '<resources></resources>',
+        }
+
+        def git_output(args, **kwargs):
+            return '\n'.join(files) if 'ls-tree' in args else files[args[-1].split(':', 1)[1]].encode()
+
+        for variant in ('KernelSU', 'KowSU'):
+            with self.subTest(variant=variant):
+                with patch('additional_manager_kpm_ui.subprocess.check_output', side_effect=git_output):
+                    plan = manager_ui_plan(Path('native-manager'), 'a' * 40, variant)
+                nav = plan[java + '/ui/component/bottombar/BottomBarMiuix.kt'].decode()
+                self.assertEqual(1, nav.count('import androidx.compose.material.icons.Icons\n'))
+                self.assertEqual(1, nav.count('import androidx.compose.material.icons.rounded.Memory\n'))
+                self.assertIn(
+                    'import androidx.compose.foundation.layout.widthIn\n'
+                    'import androidx.compose.material.icons.Icons\n'
+                    'import androidx.compose.material.icons.rounded.Memory\n'
+                    'import androidx.compose.runtime.Composable\n',
+                    nav,
+                )
+                self.assertIn('    Kpm(R.string.gki_kpm_title, Icons.Rounded.Memory),\n', nav)
+
 
 if __name__ == '__main__':
     unittest.main()

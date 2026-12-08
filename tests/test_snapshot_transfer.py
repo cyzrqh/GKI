@@ -190,8 +190,9 @@ class SnapshotTransferTests(unittest.TestCase):
                                                       self.reference, variant=variant)
             self.assertTrue(json.loads(stdout.getvalue())['official_fallback'])
             api.assert_not_called()
-            self.assertIn(('remote', 'add', 'origin', 'https://github.com/' +
-                           ('SukiSU-Ultra/SukiSU-Ultra' if variant == 'SukiSU' else 'Baka-SU/BakaSU') + '.git'),
+            from manager_variants import manager_profile
+            from resolve_build_sources import source_repository_url
+            self.assertIn(('remote', 'add', 'origin', source_repository_url(manager_profile(variant)['repository'])),
                           [call.args[1:] for call in upstream.call_args_list])
             self.assertEqual(2 if variant == 'BakaSU' else 0, baka_port.call_count)
             self.assertEqual(self.identity(), {field: restored[field] for field in self.identity()})
@@ -342,6 +343,21 @@ class SnapshotTransferTests(unittest.TestCase):
                     transfer.restore(901, self.output, self.expected, self.api,
                                      identity={**self.identity(), **changes}, root=self.root)
                 self.assertFalse(self.output.exists())
+
+    def test_official_recovery_excludes_moving_manager_ci_tag_like_prepare(self):
+        def fetch_with_manager_ci(directory, *arguments, **kwargs):
+            result = self.local_official_fetch(directory, *arguments, **kwargs)
+            if arguments[0] == 'fetch':
+                snapshot.git(directory, 'tag', '-f', 'manager-ci', self.reference)
+            return result
+
+        with mock.patch.object(transfer, 'git', side_effect=fetch_with_manager_ci):
+            result = transfer.restore(901, self.output, self.expected, self.api,
+                                      identity=self.identity(), root=self.root)
+        self.assertTrue(result['official_fallback'])
+        restored = checkout.checkout_snapshot(self.output, self.root / 'restored-ci', self.reference)
+        self.assertEqual(self.identity(), {field: restored[field] for field in self.identity()})
+        self.assertEqual('', self.git(self.root / 'restored-ci', 'tag', '--list', 'manager-ci'))
 
     def test_invalid_prepare_identity_and_unknown_local_files_are_preserved_without_fetch(self):
         for changes in ({'ref': 'f' * 40}, {'git_count': True}, {'git_tree': '../unsafe'},

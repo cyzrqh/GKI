@@ -234,6 +234,23 @@ def verify_susfs_compatibility(source: Path, root: Path, tier: str, susfs: bool,
         apply_reviewed_port(checked, patch, allow_variants=True)
 
 
+def normalize_source_tags(source: Path, reference: str, *, variant: str, root: Path, tier: str) -> None:
+    if variant == 'SukiSU' and git(source, 'tag', '--list', 'manager-ci'):
+        # This moving prerelease tag can shadow the actual version in Git
+        # describe. Exclude it from the isolated checkout and source bundle.
+        git(source, 'update-ref', '-d', 'refs/tags/manager-ci')
+    if variant == 'SukiSU' and tier == 'Stable(标准)':
+        from approved_manager_builds import APPROVED_PATH, STABLE, read_approved
+        if (root / APPROVED_PATH).is_file():
+            stable = read_approved(root)['SukiSU'].get(STABLE)
+            if stable and stable[0] == reference:
+                tag = stable[1]
+                if not git(source, 'tag', '--list', tag):
+                    # The source was already verified with this release tag.
+                    # Preserve its version in the isolated checkout and bundle.
+                    git(source, 'update-ref', 'refs/tags/' + tag, reference, '0' * 40)
+
+
 def snapshot_source(source: Path, output: Path, reference: str, *, root: Path = ROOT,
                     susfs: bool = False, tier: str = "Custom(自定义)", variant: str = 'SukiSU',
                     susfs_sources: dict | None = None) -> dict:
@@ -247,23 +264,8 @@ def snapshot_source(source: Path, output: Path, reference: str, *, root: Path = 
     if not output.parent.is_dir():
         raise SnapshotError("SukiSU snapshot parent directory does not exist")
     check_official_source(source, variant)
+    normalize_source_tags(source, reference, variant=variant, root=root, tier=tier)
     identity = source_identity(source, reference)
-    if variant == 'SukiSU' and git(source, 'tag', '--list', 'manager-ci'):
-        # This moving prerelease tag can shadow the actual version in Git
-        # describe. Exclude it from the isolated checkout and source bundle.
-        git(source, 'update-ref', '-d', 'refs/tags/manager-ci')
-        identity = source_identity(source, reference)
-    if variant == 'SukiSU' and tier == 'Stable(标准)':
-        from approved_manager_builds import APPROVED_PATH, STABLE, read_approved
-        if (root / APPROVED_PATH).is_file():
-            stable = read_approved(root)['SukiSU'].get(STABLE)
-            if stable and stable[0] == reference:
-                tag = stable[1]
-                if not git(source, 'tag', '--list', tag):
-                    # The source was already verified with this release tag.
-                    # Preserve its version in the isolated checkout and bundle.
-                    git(source, 'update-ref', 'refs/tags/' + tag, reference, '0' * 40)
-                    identity = source_identity(source, reference)
     dependency_refs = []
     if susfs_sources is not None:
         from shared_susfs_source import NAMESPACE, verify_local_sources

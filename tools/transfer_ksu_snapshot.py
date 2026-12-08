@@ -26,10 +26,14 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from checkout_ksu_snapshot import read_manifest
 from cleanup_build_artifacts import validate_release
 from snapshot_ksu_source import (BUNDLE_NAME, MANIFEST_NAME, MAX_BUNDLE_SIZE, MAX_MANIFEST_SIZE,
-                                 REPOSITORY, ROOT, SnapshotError, expected_commit, file_digest,
-                                 git, snapshot_source, source_identity, temporary_directory)
+                                 REPOSITORY, ROOT, SnapshotError, _same_describe_modulo_abbrev,
+                                 expected_commit, file_digest, git, normalize_source_tags,
+                                 snapshot_source, source_identity, temporary_directory)
 from manager_variants import MANAGERS, manager_profile
 from release_tags import release_run_identity
+from resolve_build_sources import source_repository_url
+
+_SNAPSHOT_GIT = git
 
 
 MARKER = '<!-- gki-internal-source:v1 -->\n'
@@ -377,20 +381,39 @@ def restore_official(output: Path, expected: Expected, identity: dict, *, root: 
         source = temporary / 'official'
         source.mkdir()
         git(source, 'init', '--quiet')
-        git(source, 'remote', 'add', 'origin', 'https://github.com/' + manager_profile(expected.variant)['repository'] + '.git')
+        url = source_repository_url(manager_profile(expected.variant)['repository'])
+        git(source, 'remote', 'add', 'origin', url)
+        seeded = False
+        if expected.variant == 'SukiSU' and git is _SNAPSHOT_GIT:
+            from fetch_official_manager_source import _fetch_archive_seed, _remove_path, clear_seed_objects
+            _fetch_archive_seed(source)
+            seeded = True
         # No depth limit: both the native versionCode and versionName depend on
         # complete history/tags. A missing or rewritten commit fails closed.
         for attempt in range(3):
             try:
-                git(source, 'fetch', '--quiet', '--no-recurse-submodules', '--tags', 'origin', expected.ksu_ref, timeout=120)
+                git(source, 'fetch', '--quiet', '--no-recurse-submodules', '--tags', 'origin', expected.ksu_ref, timeout=600)
                 break
             except SnapshotError:
                 if attempt == 2:
                     raise
                 time.sleep(attempt + 1)
+        if seeded:
+            clear_seed_objects(source)
         git(source, 'checkout', '--quiet', '--detach', expected.ksu_ref)
+        if seeded:
+            git(source, 'repack', '-a', '-d', '-q', timeout=300)
+            git(source, 'prune', timeout=180)
+            info = source / '.git/objects/info'
+            _remove_path(info / 'commit-graph')
+            _remove_path(info / 'commit-graphs')
+            _remove_path(source / '.git/logs/refs/gki-seed')
+        normalize_source_tags(source, expected.ksu_ref, variant=expected.variant, root=root, tier=tier)
         actual = {'ref': expected.ksu_ref, **source_identity(source, expected.ksu_ref)}
-        if actual != {field: identity[field] for field in actual}:
+        if (actual['ref'] != identity['ref']
+                or actual['git_tree'] != identity['git_tree']
+                or actual['git_count'] != identity['git_count']
+                or not _same_describe_modulo_abbrev(actual['git_describe'], identity['git_describe'], expected.ksu_ref)):
             raise TransferError('Official source tree, history or version tags changed since prepare; refusing a mixed build')
         dependencies = identity.get('susfs_sources')
         if dependencies is not None:

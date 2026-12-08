@@ -1286,6 +1286,40 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(parsed, self.workflow)
         self.assertIs(parsed['on']['workflow_dispatch']['inputs']['include_lts']['default'], False)
 
+    def test_android16_kleaf_defconfig_uses_match_instead_of_minimized(self):
+        import re
+        run = self.find('配置内核名称')['run']
+        script = re.search(r"python3 - \./common/BUILD\.bazel <<'PY'\n(.*?)\nPY\n", run, re.S)[1]
+        directory = ROOT / 'tests' / ('.workflow-kleaf-defconfig-' + uuid.uuid4().hex)
+        directory.mkdir()
+        self.addCleanup(shutil.rmtree, directory)
+        bazel = directory / 'BUILD.bazel'
+        sample = (
+            'common_kernel(\n'
+            '    name = "kernel_aarch64",\n'
+            '    defconfig = "arch/arm64/configs/gki_defconfig",\n'
+            ')\n\n'
+            'common_kernel(\n'
+            '    name = "kernel_aarch64_tv",\n'
+            '    check_defconfig = "disabled",\n'
+            '    defconfig = "arch/arm64/configs/gki_defconfig",\n'
+            ')\n'
+        )
+        bazel.write_text(sample, encoding='utf-8')
+        for _ in range(2):
+            with patch.object(sys, 'argv', ['-', str(bazel)]):
+                exec(compile(script, '<kleaf-check-defconfig>', 'exec'), {})
+        updated = bazel.read_text(encoding='utf-8')
+        self.assertEqual(updated.count('check_defconfig = "match",'), 1)
+        self.assertIn('    name = "kernel_aarch64",\n    check_defconfig = "match",\n', updated)
+        self.assertIn('    name = "kernel_aarch64_tv",\n    check_defconfig = "disabled",\n', updated)
+
+        legacy = 'define_common_kernels(target_configs = {})\n'
+        bazel.write_text(legacy, encoding='utf-8')
+        with patch.object(sys, 'argv', ['-', str(bazel)]):
+            exec(compile(script, '<kleaf-check-defconfig>', 'exec'), {})
+        self.assertEqual(legacy, bazel.read_text(encoding='utf-8'))
+
 
 if __name__ == '__main__':
     unittest.main()

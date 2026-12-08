@@ -3492,6 +3492,28 @@ job:
       else
         sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' ./common/BUILD.bazel
         sed -i '/kmi_symbol_list_strict_mode/d' ./common/BUILD.bazel
+        python3 - ./common/BUILD.bazel <<'PY'
+      from pathlib import Path
+      import re, sys
+
+      path = Path(sys.argv[1])
+      if path.is_file():
+          text = path.read_text(encoding='utf-8')
+          pattern = re.compile(r'(common_kernel\(\n([ \t]+)name = "kernel_aarch64",\n)(.*?\n\))', re.S)
+          match = pattern.search(text)
+          if match and 'check_defconfig' not in match[3]:
+              # Kleaf 2025 defaults common_kernel() to check_defconfig="minimized",
+              # which diffs gki_defconfig against savedefconfig before fragments.
+              # Out-of-tree Kconfig symbols with default y + select KALLSYMS_ALL
+              # (e.g. SukiSU-Nova KPM) cause savedefconfig to drop CONFIG_KALLSYMS_ALL=y.
+              # "match" still enforces every gki_defconfig and fragment value in .config.
+              updated = (
+                  text[:match.end(1)]
+                  + f'{match[2]}check_defconfig = "match",\n'
+                  + text[match.end(1):]
+              )
+              path.write_text(updated, encoding='utf-8')
+      PY
         rm -rf ./common/android/abi_gki_protected_exports_*
         sed -i "/stable_scmversion_cmd/s/-maybe-dirty//g" ./build/kernel/kleaf/impl/stamp.bzl
       fi

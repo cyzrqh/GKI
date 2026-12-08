@@ -390,13 +390,70 @@ def release_publish_steps(condition: str, assets_directory='release-publish/asse
             raise ValueError('Release publishing requires safe relative workspace paths')
     publish = '''set -euo pipefail
 title="$(cat release-publish/title.txt)"
+retry_release() {
+  local max_attempts="$1"
+  shift
+  local attempt=1
+  local delay
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      return 1
+    fi
+    if [ -n "${GKI_RELEASE_RETRY_DELAY_SECONDS:-}" ]; then
+      delay="$GKI_RELEASE_RETRY_DELAY_SECONDS"
+    else
+      case "$attempt" in
+        1) delay=15 ;;
+        2) delay=30 ;;
+        3) delay=60 ;;
+        *) delay=90 ;;
+      esac
+    fi
+    echo "::warning::Release command failed on attempt ${attempt}/${max_attempts}; retrying in ${delay}s: $1" >&2
+    attempt=$((attempt + 1))
+    if [ "$delay" -gt 0 ]; then
+      sleep "$delay"
+    fi
+  done
+}
 if [ "$RELEASE_EXISTS" != true ]; then
-gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \\
-  --draft --title "$title" --notes-file release-publish/release.md
+  create_attempt=1
+  while true; do
+    if gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \\
+      --draft --title "$title" --notes-file release-publish/release.md; then
+      break
+    fi
+    if [ "$create_attempt" -ge 4 ]; then
+      exit 1
+    fi
+    if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+      break
+    fi
+    delay="${GKI_RELEASE_RETRY_DELAY_SECONDS:-$((create_attempt * 15))}"
+    echo "::warning::gh release create failed on attempt ${create_attempt}/4; retrying in ${delay}s" >&2
+    create_attempt=$((create_attempt + 1))
+    if [ "$delay" -gt 0 ]; then
+      sleep "$delay"
+    fi
+  done
 fi
 assets=(release-publish/assets/*)
-gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-gh release edit "$RELEASE_TAG" --draft=false --latest --title "$title" \\
+batch_size="${GKI_RELEASE_UPLOAD_BATCH_SIZE:-15}"
+batch_pause="${GKI_RELEASE_UPLOAD_PAUSE_SECONDS:-6}"
+total="${#assets[@]}"
+offset=0
+while [ "$offset" -lt "$total" ]; do
+  batch=("${assets[@]:offset:batch_size}")
+  retry_release 5 gh release upload "$RELEASE_TAG" "${batch[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+  offset=$((offset + batch_size))
+  if [ "$offset" -lt "$total" ] && [ "$batch_pause" -gt 0 ]; then
+    sleep "$batch_pause"
+  fi
+done
+retry_release 4 gh release edit "$RELEASE_TAG" --draft=false --latest --title "$title" \\
   --notes-file release-publish/release.md --repo "$GITHUB_REPOSITORY"
 url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
 printf 'release_tag=%s\\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
@@ -466,7 +523,7 @@ def release_job():
         'name': '整理产物与校验（全量成功才发行）', 'if': condition,
         'env': {'KSU_VARIANT': '${{ inputs.kernelsu_variant }}'},
         'needs': ['prepare-matrix', 'build-sukisu-manager', 'build-kernel'],
-        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 15,
+        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 25,
         'permissions': {'contents': 'write', 'actions': 'write'},
         'concurrency': release_tag_concurrency(),
         'steps': [

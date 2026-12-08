@@ -248,7 +248,7 @@ def collect_job():
         'name': '整理原生文件与详细配置（全量成功才发行）',
         'if': "always() && !cancelled() && needs.prepare-matrix.result == 'success' && needs.build-sukisu-manager.result == 'success' && needs.build-oplus-kernel.result == 'success'",
         'needs': ['prepare-matrix', 'build-sukisu-manager', 'build-oplus-kernel'],
-        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 15,
+        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 25,
         'permissions': {'contents': 'write', 'actions': 'write'},
         'concurrency': release_tag_concurrency(),
         'env': {'KSU_VARIANT': '${{ inputs.kernelsu_variant }}'},

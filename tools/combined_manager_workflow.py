@@ -197,7 +197,7 @@ def add_combined(workflow, *, oplus):
         'name': '核验与发行',
         'needs': ['select-managers', 'prepare-matrix', 'build-sukisu-manager', kernel_id, overflow_id],
         'if': ready + ' && ' + SELECTION_READY + " && needs.build-sukisu-manager.result == 'success' && (" + kernel_success + ')',
-        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 30,
+        'runs-on': 'ubuntu-24.04', 'timeout-minutes': 45,
         'permissions': {'contents': 'write', 'actions': 'write'},
         'concurrency': release_tag_concurrency(),
         'steps': [

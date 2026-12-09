@@ -128,16 +128,8 @@ def parse_comparison(source: str, before: str, after: str, document: dict) -> di
         topics.append('修复' + (' ' + versions[0] if len(set(versions)) == 1 else '') + ' 内核 ABI/BTF 兼容性')
     if re.search(r'manager:.*(?:background|blur|card|\bui\b|layout)', subjects, re.I):
         topics.append('管理器界面显示调整')
-    for pattern, label in (
-            (r'\bKPM\b', 'KPM 接口调整'),
-            (r'\bSUSFS\b', 'SUSFS 兼容性调整'),
-            (r'\bSELinux\b', 'SELinux 相关调整'),
-            (r'\bsync\b.*\bupstream\b|\bmerge\b.*\bupstream\b|upstream\s+kernelsu', '同步上游内核变更'),
-            (r'\bksud\b|\bksuinit\b|userspace:', 'ksud 守护程序调整'),
-            (r'\bmanager\b[:(]|\bapk\b|\bwebui\b|\bcompose\b', '管理器应用功能与修复'),
-            (r'\bkernel\b[:(]|\bhook\b|\btracepoint\b|\bsupercall\b|\bkprobes?\b', '内核模块与钩子兼容性调整'),
-            (r'\b(?:deps?|bump|gradle|rust|ndk|toolchain)\b', '构建依赖与工具链更新'),
-    ):
+    for pattern, label in ((r'\bKPM\b', 'KPM 接口调整'), (r'\bSUSFS\b', 'SUSFS 兼容性调整'),
+                           (r'\bSELinux\b', 'SELinux 相关调整')):
         if re.search(pattern, subjects, re.I) and label not in topics:
             topics.append(label)
     return {'status': 'observed', 'relation': relation, 'total_commits': total,

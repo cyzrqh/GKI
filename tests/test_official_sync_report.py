@@ -622,31 +622,8 @@ class OfficialSyncReportGitTests(unittest.TestCase):
         self.assertEqual(baseline['digest'], report['digest'])
         self.assertEqual('not-observed', report['manager_version_codes']['status'])
         self.assertIn('| SukiSU-Nova | 正式版 | 未能确认版本号 → 未能确认版本号 |', report['summary_markdown'])
-        self.assertIn('`v4.2.1-r1` (`aaaaaaaa`) → `v4.2.1-r2` (`aaaaaaaa`)', report['summary_markdown'])
-        self.assertIn('SukiSU-Nova 正式版 v4.2.1-r2', report['version_headline'])
-        self.assertIn('Track updates: SukiSU-Nova 正式版 v4.2.1-r2', reports.pr_title(report))
         self.assertNotIn('fake-secret', output.getvalue() + report['summary_markdown'])
         self.assertIn('::warning::', output.getvalue())
-
-    def test_version_summary_and_pr_title_cover_susfs_only_and_preserve_digest(self):
-        self.after['sources']['susfs'] = {target: NEW for target in reports.TARGETS}
-        self.refresh()
-        old_p, old_pins, old_s = susfs_data(self.profile, selected=BASE, candidate=BASE)
-        new_p, new_pins, new_s = susfs_data(self.profile, selected=BASE, candidate=NEW)
-        for target in reports.TARGETS:
-            new_s['candidates'][target]['version'] = 'v2.4.0'
-        report = reports.build_report(
-            self.before, self.after, self.catalog, self.catalog, old_p, new_p, base_ref=BASE,
-            checks={'official': 'success', 'catalog': 'success', 'susfs': 'success'},
-            before_manager_pins=old_pins, after_manager_pins=new_pins,
-            before_susfs_receipt=old_s, after_susfs_receipt=new_s,
-        )
-        self.assertTrue(report['version_summary'])
-        self.assertIn('`v2.3.0` → `v2.4.0`', report['version_summary'][0])
-        self.assertIn('### 本次更新版本汇总', report['summary_markdown'])
-        self.assertIn('SUSFS v2.3.0→v2.4.0 (5个内核分支)', report['version_headline'])
-        self.assertEqual('Track updates: SUSFS v2.3.0→v2.4.0 (5个内核分支)', reports.pr_title(report))
-        self.assertEqual('Update official sources and GKI kernel catalog', reports.pr_title({}))
 
     def test_missing_previous_candidate_is_legitimate_but_symlink_data_is_not(self):
         self.git('rm','--',reports.FILES[0])

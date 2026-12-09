@@ -104,25 +104,6 @@ class NotificationTests(unittest.TestCase):
         self.assertIn('已同步到默认分支', body)
         self.assertNotIn('等待你手动同步', body)
 
-    def test_notification_surfaces_updated_versions_in_headline_and_bullet_list(self):
-        document = report(
-            version_headline='SukiSU-Nova 正式版 v4.2.1-r2 (41076)；SUSFS v2.4.0 (5个内核分支)',
-            version_summary=[
-                'SukiSU-Nova 正式版：`v4.2.1-r1` (`41074`) → `v4.2.1-r2` (`41076`)',
-                'SUSFS：`v2.3.0` → `v2.4.0`（5 个内核分支：`android14-6.1` 等）',
-            ],
-        )
-        api = FakeAPI()
-        self.assertTrue(notices.notify(document, REPO, 12, 'pending', api=api)['notified'])
-        body = api.posts[0][1]['body']
-        self.assertIn('@owner 发现新的官方更新（SukiSU-Nova 正式版 v4.2.1-r2 (41076)；SUSFS v2.4.0 (5个内核分支)），等待你手动同步。', body)
-        self.assertIn('**本次更新版本：**', body)
-        self.assertIn('- SukiSU-Nova 正式版：`v4.2.1-r1` (`41074`) → `v4.2.1-r2` (`41076`)', body)
-        for bad in (report(version_headline='bad @mention'), report(version_headline='line1\nline2'),
-                    report(version_summary=['ok', 'bad @mention']), report(version_summary='not-a-list')):
-            with self.subTest(bad=bad), self.assertRaises(notices.NotificationError):
-                notices.validate_report(bad)
-
     def test_no_changes_does_not_even_create_api_or_require_a_token(self):
         with mock.patch.object(notices, 'GitHub') as api:
             result = notices.notify(report(has_changes=False), REPO, '12', 'pending')

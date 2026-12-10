@@ -1482,10 +1482,10 @@ jobs:
         path: |
           ~/.gradle/caches/modules-2
           ~/.gradle/wrapper
-        key: gki-manager-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('manager-source/manager/**/*.gradle.kts',
+        key: gki-manager-gradle-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('manager-source/manager/**/*.gradle.kts',
           'manager-source/manager/**/gradle.properties', 'manager-source/manager/**/libs.versions.toml', 'manager-source/manager/gradle/wrapper/gradle-wrapper.properties')
           }}
-        restore-keys: gki-manager-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-
+        restore-keys: gki-manager-gradle-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-
       if: needs.prepare-matrix.outputs[format('{0}_manager_adoption', matrix.variant)] == ''
     - name: 恢复管理器 Gradle 编译缓存
       id: manager-gradle-build-cache
@@ -1679,7 +1679,7 @@ jobs:
         key: ${{ steps.manager-gradle-build-cache.outputs.cache-primary-key }}
     - name: 保存管理器 Gradle 依赖
       uses: actions/cache/save@v5
-      if: (always() && !cancelled() && steps.manager-build.outcome != 'skipped' && steps.manager-gradle-cache.outputs.cache-primary-key
+      if: (always() && !cancelled() && steps.manager-build.outcome == 'success' && steps.manager-gradle-cache.outputs.cache-primary-key
         != '' && steps.manager-gradle-cache.outputs.cache-hit != 'true') && needs.prepare-matrix.outputs[format('{0}_manager_adoption',
         matrix.variant)] == ''
       continue-on-error: true

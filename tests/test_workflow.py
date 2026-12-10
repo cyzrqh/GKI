@@ -965,6 +965,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('tools/build_bakasu_manager.sh', cargo['with']['key'])
         cargo_save = next(s for s in steps if s.get('name') == '保存管理器 Cargo 依赖')
         self.assertIn("steps.manager-build.outcome != 'skipped'", cargo_save['if'])
+        gradle_save = next(s for s in steps if s.get('name') == '保存管理器 Gradle 依赖')
+        self.assertIn("steps.manager-build.outcome == 'success'", gradle_save['if'])
+        additional = (ROOT / 'tools/build_additional_manager.sh').read_text(encoding='utf-8')
+        self.assertIn('--refresh-dependencies', additional)
+        self.assertIn('caches/modules-2"/metadata-*', additional)
         sdk = next(step for step in steps if step['name'] == '准备 Android SDK 与 NDK')['run']
         self.assertIn("'platforms;android-37.2'", sdk)
         self.assertIn("'platforms;android-37.0'", sdk)

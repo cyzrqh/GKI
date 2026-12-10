@@ -98,20 +98,26 @@ bash "$build_tools/build_manager_native.sh" "$source_dir"
 cd "$manager_dir"
 echo 'Building the complete official-ABI release APK; signing is handled by the caller.'
 gradle_attempt=1
+gradle_extra_args=()
 while true; do
   if bash ./gradlew --no-daemon --stacktrace \
     -Dorg.gradle.internal.http.connectionTimeout=60000 \
     -Dorg.gradle.internal.http.socketTimeout=60000 \
+    "${gradle_extra_args[@]}" \
     --build-cache assembleRelease -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"; then
     break
   fi
-  if [ "$gradle_attempt" -ge 2 ]; then
+  if [ "$gradle_attempt" -ge 3 ]; then
     exit 1
   fi
-  echo "::warning::Gradle assembleRelease failed on attempt ${gradle_attempt}/2; cleaning incomplete wrapper downloads and retrying in 10s." >&2
-  find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type f \( -name '*.part' -o -name '*.lck' \) -delete 2>/dev/null || true
+  wait_seconds=$((gradle_attempt * 10))
+  echo "::warning::Gradle assembleRelease failed on attempt ${gradle_attempt}/3; clearing incomplete wrapper downloads and negative dependency metadata, retrying with --refresh-dependencies in ${wait_seconds}s." >&2
+  gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+  find "$gradle_home/wrapper/dists" -type f \( -name '*.part' -o -name '*.lck' \) -delete 2>/dev/null || true
+  rm -rf "$gradle_home/caches/modules-2"/metadata-* 2>/dev/null || true
+  gradle_extra_args=(--refresh-dependencies)
   gradle_attempt=$((gradle_attempt + 1))
-  sleep 10
+  sleep "$wait_seconds"
 done
 
 python3 - "$manager_dir/app/build/outputs/apk/release" "$output_dir" "$build_tools" <<'PY'

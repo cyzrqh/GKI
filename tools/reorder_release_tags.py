@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 
 from release_tags import (REPOSITORY, SHA, VERSION_TAG, list_releases, list_tag_refs,
                           release_run_identity, version_index, version_tag)
@@ -23,6 +24,7 @@ PUBLISHERS = ('kernel-full-feature-matrix.yml', 'oplus-full-feature-matrix.yml')
 PUBLISH_JOBS = {'整理产物与校验（全量成功才发行）', '整理原生文件与详细配置（全量成功才发行）',
                 '核验与发行'}
 PRESERVED = ('id', 'target_commitish', 'name', 'body', 'draft', 'prerelease', 'published_at', 'immutable')
+PROPAGATION_DELAYS = (1, 2, 3, 5)
 
 
 class Deferred(ValueError):
@@ -176,6 +178,42 @@ def read_ref(api, tag):
     return value['object']['sha']
 
 
+def wait_for_ref(api, tag: str, expected_sha: str) -> str | None:
+    """Allow GitHub ref read replicas to converge after POST/PATCH without relaxing verification."""
+    observed = read_ref(api, tag)
+    for delay in PROPAGATION_DELAYS:
+        if observed == expected_sha:
+            return observed
+        time.sleep(delay)
+        observed = read_ref(api, tag)
+    return observed
+
+
+def wait_for_release_tag(api, release: dict, expected_tag: str) -> dict:
+    """Allow GitHub release read replicas to converge after PATCH tag_name."""
+    actual = read_release(api, release['id'])
+    for delay in PROPAGATION_DELAYS:
+        if actual.get('tag_name') != release['tag_name'] or actual.get('tag_name') == expected_tag:
+            return actual
+        time.sleep(delay)
+        actual = read_release(api, release['id'])
+    return actual
+
+
+def wait_for_pruned_refs(api, wanted: set[str], pruned: set[str]) -> tuple[list[dict], dict[str, str]]:
+    """Allow GitHub matching-refs read replicas to drop just-deleted orphan tags."""
+    final, final_refs = snapshot(api)
+    if not pruned:
+        return final, final_refs
+    for delay in PROPAGATION_DELAYS:
+        extra = set(final_refs) - wanted
+        if not extra or not extra <= pruned:
+            return final, final_refs
+        time.sleep(delay)
+        final, final_refs = snapshot(api)
+    return final, final_refs
+
+
 def reorder(api, *, execute=False, current_run_id='', report_path: Path | None = None) -> dict:
     no_active_publisher(api, current_run_id)
     releases, refs = snapshot(api)
@@ -225,10 +263,10 @@ def reorder(api, *, execute=False, current_run_id='', report_path: Path | None =
                 api.request('/git/refs', method='POST', data={'ref': 'refs/tags/' + row['new'], 'sha': row['sha']})
             else:
                 api.request('/git/refs/tags/' + row['new'], method='PATCH', data={'sha': row['sha'], 'force': True})
-        if read_ref(api, row['new']) != row['sha']:
+        if wait_for_ref(api, row['new'], row['sha']) != row['sha']:
             raise ValueError('Destination tag does not point to the preserved producer commit')
         api.request('/releases/' + str(release['id']), method='PATCH', data={'tag_name': row['new']})
-        actual = read_release(api, release['id'])
+        actual = wait_for_release_tag(api, release, row['new'])
         if not same_release(release, actual, row['new']) or inventory(api, release['id']) != assets[release['id']]:
             raise ValueError('Release preservation check failed; no remaining tags were changed')
     # Re-read all releases before pruning only the originally observed refs.
@@ -246,7 +284,7 @@ def reorder(api, *, execute=False, current_run_id='', report_path: Path | None =
         actual_latest = api.request('/releases/latest', missing=True)
         if not isinstance(actual_latest, dict) or actual_latest.get('id') != latest['id']:
             api.request('/releases/' + str(latest['id']), method='PATCH', data={'make_latest': 'true'})
-    final, final_refs = snapshot(api)
+    final, final_refs = wait_for_pruned_refs(api, wanted, set(result['deleted_orphan_tags']))
     if set(final_refs) != wanted:
         raise ValueError('New numbered refs appeared during maintenance; they were preserved for the next run')
     for release in final:

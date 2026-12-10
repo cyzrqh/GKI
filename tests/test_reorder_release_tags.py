@@ -321,3 +321,72 @@ class ReorderTests(unittest.TestCase):
         fallback = workflow_jobs.updater_workflow()['jobs']['reorder-old-release-tags']
         self.assertEqual("github.event_name == 'schedule'", fallback['if'])
         self.assertEqual(maintenance['jobs']['reorder']['concurrency'], fallback['concurrency'])
+
+    def test_stale_ref_release_and_orphan_reads_converge_after_write(self):
+        api = FakeAPI([release(0, 'r1.0'), release(1, 'r1.2')])
+        stale_ref = api.refs['r1.1']
+        stale_ref_reads = 0
+        stale_release_reads = 0
+        stale_orphan_reads = 0
+        patched_ref = False
+        patched_release = False
+        deleted_orphan = False
+        request = api.request
+
+        def laggy_request(path, *, method='GET', data=None, missing=False):
+            nonlocal stale_ref_reads, stale_release_reads, stale_orphan_reads
+            nonlocal patched_ref, patched_release, deleted_orphan
+            if method == 'PATCH' and path == '/git/refs/tags/r1.1':
+                patched_ref = True
+                return request(path, method=method, data=data, missing=missing)
+            if method == 'GET' and path == '/git/ref/tags/r1.1' and patched_ref and stale_ref_reads < 2:
+                stale_ref_reads += 1
+                return {'ref': 'refs/tags/r1.1', 'object': {'sha': stale_ref, 'type': 'commit'}}
+            if method == 'PATCH' and path == '/releases/11' and data == {'tag_name': 'r1.1'}:
+                patched_release = True
+                return request(path, method=method, data=data, missing=missing)
+            if method == 'GET' and path == '/releases/11' and patched_release and stale_release_reads < 1:
+                stale_release_reads += 1
+                item = copy.deepcopy(request(path, method=method, data=data, missing=missing))
+                item['tag_name'] = 'r1.2'
+                return item
+            if method == 'DELETE' and path == '/git/refs/tags/r1.2':
+                deleted_orphan = True
+                return request(path, method=method, data=data, missing=missing)
+            if method == 'GET' and path == '/git/matching-refs/tags/r' and deleted_orphan and stale_orphan_reads < 1:
+                stale_orphan_reads += 1
+                items = request(path, method=method, data=data, missing=missing)
+                items.append({'ref': 'refs/tags/r1.2', 'object': {'sha': api.releases[1]['target_commitish'], 'type': 'commit'}})
+                return items
+            return request(path, method=method, data=data, missing=missing)
+
+        with mock.patch.object(api, 'request', side_effect=laggy_request), \
+                mock.patch.object(reorder.time, 'sleep') as sleep:
+            result = reorder.reorder(api, execute=True)
+        self.assertEqual('completed', result['state'])
+        self.assertEqual(2, stale_ref_reads)
+        self.assertEqual(1, stale_release_reads)
+        self.assertEqual(1, stale_orphan_reads)
+        self.assertEqual(4, sleep.call_count)
+        self.assertEqual({'r1.0', 'r1.1'}, set(api.refs))
+
+    def test_persistent_ref_mismatch_still_fails_closed(self):
+        api = FakeAPI([release(0, 'r1.0'), release(1, 'r1.2')])
+        wrong_sha = api.refs['r1.1']
+        patched_ref = False
+        request = api.request
+
+        def stuck_ref(path, *, method='GET', data=None, missing=False):
+            nonlocal patched_ref
+            if method == 'PATCH' and path == '/git/refs/tags/r1.1':
+                patched_ref = True
+                return request(path, method=method, data=data, missing=missing)
+            if method == 'GET' and path == '/git/ref/tags/r1.1' and patched_ref:
+                return {'ref': 'refs/tags/r1.1', 'object': {'sha': wrong_sha, 'type': 'commit'}}
+            return request(path, method=method, data=data, missing=missing)
+
+        with mock.patch.object(api, 'request', side_effect=stuck_ref), \
+                mock.patch.object(reorder.time, 'sleep') as sleep, \
+                self.assertRaisesRegex(ValueError, 'Destination tag does not point to the preserved producer commit'):
+            reorder.reorder(api, execute=True)
+        self.assertEqual(len(reorder.PROPAGATION_DELAYS), sleep.call_count)

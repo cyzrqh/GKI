@@ -2,7 +2,7 @@
   "acknowledged_heads": {
     "bakasu": {
       "branch": "main",
-      "head": "ed3c98302882e9e47b03e71586962d9dd4d151ec",
+      "head": "dca70aefe5dc9e3abc09f2998ac643ffc83fd60f",
       "prerelease": {
         "commit": "239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb",
         "tag": "v4.2.0-rc3"
@@ -11,15 +11,15 @@
     },
     "finasu": {
       "branch": "master",
-      "head": "c69752e8249f80507f6a87b10204f2fcdf023e03",
+      "head": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
       "release": {
-        "commit": "562c771995b2b64ec6b0ea381543751bb303954b",
-        "tag": "v1.8.3"
+        "commit": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
+        "tag": "v2.0.2"
       }
     },
     "kernelsu": {
       "branch": "main",
-      "head": "8153c3466c35f899f26f2b7f2551cb1255c08784",
+      "head": "419f6772d3a9f6c592f7135ebb19e477b6ff904b",
       "release": {
         "commit": "0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d",
         "tag": "v3.3.1"
@@ -27,7 +27,7 @@
     },
     "kernelsu-next": {
       "branch": "dev",
-      "head": "b810f4c6e78bbde8fba7a5f5d2d9c609634092ab",
+      "head": "24333d04015b1ff00cfca94da4d2273d35cb6490",
       "release": {
         "commit": "4c706b5938665866ebe16944a481a7b91e3396af",
         "tag": "v3.4.2"
@@ -35,22 +35,22 @@
     },
     "kowsu": {
       "branch": "master",
-      "head": "17e851f110297141fba4813b47ee5f129d5c199f",
+      "head": "5d2d39aec1bcf2d758955b953b0f17110ec7b3f3",
       "release": null
     },
     "sukisu_branch": "main",
     "sukisu_development": null,
-    "sukisu_head": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+    "sukisu_head": "d481f4d0965a418fbe5bb7d9986306d6f5d3735a",
     "sukisu_release": {
       "commit": "39feda0cf136951f8908cbc39e42b0128b4468db",
       "tag": "v3.0.0-r1"
     },
     "susfs": {
-      "android12-5.10": "088fd87d11809bc732c9d3d11f16b05af2c26b85",
-      "android13-5.15": "b6cd638ad7f6580bbd8772ce23c015137f4dc655",
-      "android14-6.1": "6d4da32f5c429585e237b7bcbaca3086681488af",
-      "android15-6.6": "30b9dc7729381679e973bfd9b816e078532d6538",
-      "android16-6.12": "eb82180cc3dac1c7496c0b277ab0df4cfc1d779d"
+      "android12-5.10": "b171b24ba026cd9e66f7f99b7ea4852d1bf9c916",
+      "android13-5.15": "5ce1171a03e2a165515e119222ad8f22f6d3046b",
+      "android14-6.1": "84b95fd9aa1e653a8a876ccfb7ef47cff4e47586",
+      "android15-6.6": "d04eb3aea3afe4e56863b5e6d4cdc25eca935e3e",
+      "android16-6.12": "13815a70fb2f25e01783d4dccf5aa031e9facdbc"
     }
   },
   "baseline": {
@@ -66,11 +66,11 @@
   },
   "changes": [
     {
-      "candidate": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+      "candidate": "d481f4d0965a418fbe5bb7d9986306d6f5d3735a",
       "current": "17ff94d9da24d589a9705227fdda39a1c9045698",
       "ref": "main",
       "source": "SukiSU",
-      "url": "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/commit/fa770b1f0f3069a19a5e46a4389e6b32a11efb46"
+      "url": "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/commit/d481f4d0965a418fbe5bb7d9986306d6f5d3735a"
     },
     {
       "candidate": "39feda0cf136951f8908cbc39e42b0128b4468db",
@@ -80,11 +80,11 @@
       "url": "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/releases/tag/v3.0.0-r1"
     },
     {
-      "candidate": "ed3c98302882e9e47b03e71586962d9dd4d151ec",
+      "candidate": "dca70aefe5dc9e3abc09f2998ac643ffc83fd60f",
       "current": "",
       "ref": "main",
       "source": "BakaSU",
-      "url": "https://github.com/Baka-SU/BakaSU/commit/ed3c98302882e9e47b03e71586962d9dd4d151ec"
+      "url": "https://github.com/Baka-SU/BakaSU/commit/dca70aefe5dc9e3abc09f2998ac643ffc83fd60f"
     },
     {
       "candidate": "239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb",
@@ -94,46 +94,46 @@
       "url": "https://github.com/Baka-SU/BakaSU/releases/tag/v4.2.0-rc3"
     },
     {
-      "candidate": "088fd87d11809bc732c9d3d11f16b05af2c26b85",
+      "candidate": "b171b24ba026cd9e66f7f99b7ea4852d1bf9c916",
       "current": "5436438b5cc77f146e04f71070da153dabe17a9d",
       "ref": "gki-android12-5.10",
       "source": "SUSFS",
-      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/088fd87d11809bc732c9d3d11f16b05af2c26b85"
+      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/b171b24ba026cd9e66f7f99b7ea4852d1bf9c916"
     },
     {
-      "candidate": "b6cd638ad7f6580bbd8772ce23c015137f4dc655",
+      "candidate": "5ce1171a03e2a165515e119222ad8f22f6d3046b",
       "current": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
       "ref": "gki-android13-5.15",
       "source": "SUSFS",
-      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/b6cd638ad7f6580bbd8772ce23c015137f4dc655"
+      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/5ce1171a03e2a165515e119222ad8f22f6d3046b"
     },
     {
-      "candidate": "6d4da32f5c429585e237b7bcbaca3086681488af",
+      "candidate": "84b95fd9aa1e653a8a876ccfb7ef47cff4e47586",
       "current": "69b8e734920b8f9ed885ab8d112969719698e242",
       "ref": "gki-android14-6.1",
       "source": "SUSFS",
-      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/6d4da32f5c429585e237b7bcbaca3086681488af"
+      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/84b95fd9aa1e653a8a876ccfb7ef47cff4e47586"
     },
     {
-      "candidate": "30b9dc7729381679e973bfd9b816e078532d6538",
+      "candidate": "d04eb3aea3afe4e56863b5e6d4cdc25eca935e3e",
       "current": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
       "ref": "gki-android15-6.6",
       "source": "SUSFS",
-      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/30b9dc7729381679e973bfd9b816e078532d6538"
+      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/d04eb3aea3afe4e56863b5e6d4cdc25eca935e3e"
     },
     {
-      "candidate": "eb82180cc3dac1c7496c0b277ab0df4cfc1d779d",
+      "candidate": "13815a70fb2f25e01783d4dccf5aa031e9facdbc",
       "current": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
       "ref": "gki-android16-6.12",
       "source": "SUSFS",
-      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/eb82180cc3dac1c7496c0b277ab0df4cfc1d779d"
+      "url": "https://gitlab.com/simonpunk/susfs4ksu/-/commit/13815a70fb2f25e01783d4dccf5aa031e9facdbc"
     },
     {
-      "candidate": "b810f4c6e78bbde8fba7a5f5d2d9c609634092ab",
+      "candidate": "24333d04015b1ff00cfca94da4d2273d35cb6490",
       "current": "",
       "ref": "dev",
       "source": "KernelSU-Next",
-      "url": "https://github.com/KernelSU-Next/KernelSU-Next/commit/b810f4c6e78bbde8fba7a5f5d2d9c609634092ab"
+      "url": "https://github.com/KernelSU-Next/KernelSU-Next/commit/24333d04015b1ff00cfca94da4d2273d35cb6490"
     },
     {
       "candidate": "4c706b5938665866ebe16944a481a7b91e3396af",
@@ -143,11 +143,11 @@
       "url": "https://github.com/KernelSU-Next/KernelSU-Next/releases/tag/v3.4.2"
     },
     {
-      "candidate": "8153c3466c35f899f26f2b7f2551cb1255c08784",
+      "candidate": "419f6772d3a9f6c592f7135ebb19e477b6ff904b",
       "current": "",
       "ref": "main",
       "source": "KernelSU",
-      "url": "https://github.com/tiann/KernelSU/commit/8153c3466c35f899f26f2b7f2551cb1255c08784"
+      "url": "https://github.com/tiann/KernelSU/commit/419f6772d3a9f6c592f7135ebb19e477b6ff904b"
     },
     {
       "candidate": "0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d",
@@ -157,32 +157,32 @@
       "url": "https://github.com/tiann/KernelSU/releases/tag/v3.3.1"
     },
     {
-      "candidate": "17e851f110297141fba4813b47ee5f129d5c199f",
+      "candidate": "5d2d39aec1bcf2d758955b953b0f17110ec7b3f3",
       "current": "",
       "ref": "master",
       "source": "KowSU",
-      "url": "https://github.com/KOWX712/KernelSU/commit/17e851f110297141fba4813b47ee5f129d5c199f"
+      "url": "https://github.com/KOWX712/KernelSU/commit/5d2d39aec1bcf2d758955b953b0f17110ec7b3f3"
     },
     {
-      "candidate": "c69752e8249f80507f6a87b10204f2fcdf023e03",
+      "candidate": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
       "current": "",
       "ref": "master",
       "source": "FinaSU",
-      "url": "https://github.com/LyraVoid/FinaSU/commit/c69752e8249f80507f6a87b10204f2fcdf023e03"
+      "url": "https://github.com/LyraVoid/FinaSU/commit/e2be5f05de1a1b8e765f8f8729b3965b9fc459fc"
     },
     {
-      "candidate": "562c771995b2b64ec6b0ea381543751bb303954b",
+      "candidate": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
       "current": "",
-      "ref": "v1.8.3",
+      "ref": "v2.0.2",
       "source": "FinaSU release",
-      "url": "https://github.com/LyraVoid/FinaSU/releases/tag/v1.8.3"
+      "url": "https://github.com/LyraVoid/FinaSU/releases/tag/v2.0.2"
     }
   ],
   "schema_version": 1,
   "sources": {
     "bakasu": {
       "branch": "main",
-      "head": "ed3c98302882e9e47b03e71586962d9dd4d151ec",
+      "head": "dca70aefe5dc9e3abc09f2998ac643ffc83fd60f",
       "prerelease": {
         "commit": "239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb",
         "tag": "v4.2.0-rc3"
@@ -191,15 +191,15 @@
     },
     "finasu": {
       "branch": "master",
-      "head": "c69752e8249f80507f6a87b10204f2fcdf023e03",
+      "head": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
       "release": {
-        "commit": "562c771995b2b64ec6b0ea381543751bb303954b",
-        "tag": "v1.8.3"
+        "commit": "e2be5f05de1a1b8e765f8f8729b3965b9fc459fc",
+        "tag": "v2.0.2"
       }
     },
     "kernelsu": {
       "branch": "main",
-      "head": "8153c3466c35f899f26f2b7f2551cb1255c08784",
+      "head": "419f6772d3a9f6c592f7135ebb19e477b6ff904b",
       "release": {
         "commit": "0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d",
         "tag": "v3.3.1"
@@ -207,7 +207,7 @@
     },
     "kernelsu-next": {
       "branch": "dev",
-      "head": "b810f4c6e78bbde8fba7a5f5d2d9c609634092ab",
+      "head": "24333d04015b1ff00cfca94da4d2273d35cb6490",
       "release": {
         "commit": "4c706b5938665866ebe16944a481a7b91e3396af",
         "tag": "v3.4.2"
@@ -215,14 +215,14 @@
     },
     "kowsu": {
       "branch": "master",
-      "head": "17e851f110297141fba4813b47ee5f129d5c199f",
+      "head": "5d2d39aec1bcf2d758955b953b0f17110ec7b3f3",
       "release": null
     },
     "schema_version": 1,
     "sukisu": {
       "branch": "main",
       "development": null,
-      "head": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+      "head": "d481f4d0965a418fbe5bb7d9986306d6f5d3735a",
       "release": {
         "commit": "39feda0cf136951f8908cbc39e42b0128b4468db",
         "newer_than_baseline": true,
@@ -230,11 +230,11 @@
       }
     },
     "susfs": {
-      "android12-5.10": "088fd87d11809bc732c9d3d11f16b05af2c26b85",
-      "android13-5.15": "b6cd638ad7f6580bbd8772ce23c015137f4dc655",
-      "android14-6.1": "6d4da32f5c429585e237b7bcbaca3086681488af",
-      "android15-6.6": "30b9dc7729381679e973bfd9b816e078532d6538",
-      "android16-6.12": "eb82180cc3dac1c7496c0b277ab0df4cfc1d779d"
+      "android12-5.10": "b171b24ba026cd9e66f7f99b7ea4852d1bf9c916",
+      "android13-5.15": "5ce1171a03e2a165515e119222ad8f22f6d3046b",
+      "android14-6.1": "84b95fd9aa1e653a8a876ccfb7ef47cff4e47586",
+      "android15-6.6": "d04eb3aea3afe4e56863b5e6d4cdc25eca935e3e",
+      "android16-6.12": "13815a70fb2f25e01783d4dccf5aa031e9facdbc"
     }
   },
   "status": "candidates-require-validation"

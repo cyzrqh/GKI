@@ -137,6 +137,42 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual('/issues/12/comments?per_page=100&page=2', api.calls[-1][0])
         self.assertEqual([], api.posts)
 
+    def test_pending_notice_only_shows_new_versions_and_source_details(self):
+        manager_table = ('## 本次同步的具体变化\n\n### 本次变化的管理器版本\n\n'
+                         '| 管理器 | 类型 | 版本变化 |\n| --- | --- | --- |\n')
+        susfs = ('\n\n### SUSFS 官方源与实际构建引用\n\n'
+                 '| 内核分支 | 之前官方候选 | 本次官方候选 |\n| --- | --- | --- |\n'
+                 '| `android15-6.6` | `v2.3.0` | `v2.4.0` |')
+        previous = report(summary_markdown=manager_table +
+                          '| BakaSU | 测试版 | `35306` → `35307` |\n'
+                          '| SukiSU-Nova | 测试版 | `35138` → `35175` |' + susfs)
+        history = comment(notices.comment_body(previous, REPO, 12, 'pending', None))
+        current = report(digest='f' * 64, summary_markdown=manager_table +
+                         '| BakaSU | 测试版 | `35305` → `35307` |\n'
+                         '| SukiSU-Nova | 测试版 | `35138` → `35175` |\n'
+                         '| FinaSU | 正式版 | `33245` → `33386` |'
+                         '\n\n### 更新要点\n\n'
+                         '- BakaSU 测试版：更新界面。 [官方对比](https://github.com/example/compare/abc...def)\n'
+                         '- FinaSU 正式版：更新界面。' + susfs +
+                         '\n\n### GKI 内核目录\n\n新增完整内核版本：\n\n'
+                         '| Android / 完整内核 / 补丁月份 | 官方源码 | 目录修订 |\n| --- | --- | --- |\n'
+                         '| `android15-6.6.89-2026-12` | `official-ref` | `r1` |')
+        api = FakeAPI(pages={1: [history]})
+        self.assertTrue(notices.notify(current, REPO, 12, 'pending', api=api)['notified'])
+        _, posted = api.posts[0]
+        for repeated in ('35307', '35175', 'BakaSU 测试版', 'v2.4.0'):
+            self.assertNotIn(repeated, posted['body'])
+        self.assertIn('FinaSU | 正式版 | `33245` → `33386`', posted['body'])
+        self.assertIn('android15-6.6.89-2026-12', posted['body'])
+        self.assertIn('新增完整内核版本：', posted['body'])
+
+        # A digest/status change must not resend anything, even after an
+        # intervening notification that only carried the newly seen versions.
+        api = FakeAPI(pages={1: [history, comment(posted['body'])]})
+        self.assertEqual('no_new_details', notices.notify({**current, 'digest': 'e' * 64},
+                                                         REPO, 12, 'pending', api=api)['reason'])
+        self.assertEqual([], api.posts)
+
     def test_incomplete_page_budget_never_posts_even_if_duplicate_seen(self):
         api = FakeAPI(pages={page: [comment(notices.marker('pending', DIGEST))] * 100
                              for page in range(1, notices.MAX_PAGES + 1)})

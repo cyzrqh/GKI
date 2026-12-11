@@ -22,6 +22,12 @@ CHECK_STATES = frozenset(('success', 'failure', 'skipped', 'cancelled', 'unknown
 BOT = 'github-actions[bot]'
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 DIGEST = re.compile(r'[0-9a-f]{64}\Z')
+PENDING_MARKER = re.compile(r'<!-- gki-official-notice:v1 state=pending sha256=[0-9a-f]{64} -->')
+REPORT_HEADING = '## 本次同步的具体变化'
+MANAGER_HEADING = '本次变化的管理器版本'
+HIGHLIGHTS_HEADING = '更新要点'
+MANAGER_VERSION_ROW = re.compile(r'\| ([^|]+) \| (正式版|测试版) \| .*? → `([0-9]+)` \|.*')
+MANAGER_HIGHLIGHT = re.compile(r'- (.+?) ((?:正式版|测试版)(?:、(?:正式版|测试版))?)：(.*)')
 
 
 class NotificationError(ValueError):
@@ -158,7 +164,89 @@ def marker(state: str, digest: str) -> str:
     return f'<!-- gki-official-notice:v1 state={state} sha256={digest} -->'
 
 
-def comment_body(report: dict, repository: str, number: int, state: str, commit: str | None) -> str:
+def report_sections(markdown: str):
+    """Read sections emitted by render_report, including in older bot comments."""
+    _, heading, details = markdown.replace('\r\n', '\n').partition(REPORT_HEADING + '\n')
+    if not heading:
+        return '', []
+    sections = re.split(r'(?m)^### (.+)\n', details)
+    return sections[0], list(zip(sections[1::2], sections[2::2]))
+
+
+def detail_blocks(content: str):
+    for block in content.strip().split('\n\n'):
+        lines = block.splitlines()
+        if len(lines) >= 2 and lines[0].startswith('| ') and lines[1].startswith('| --- |'):
+            yield lines[:2], [line for line in lines[2:] if line.startswith('| ') and line.endswith(' |')]
+        elif lines and all(line.startswith('- ') for line in lines):
+            yield [], lines
+        else:
+            yield lines, None
+
+
+def detail_key(heading: str, line: str) -> tuple:
+    if heading == MANAGER_HEADING and (version := MANAGER_VERSION_ROW.fullmatch(line)):
+        return (heading, *version.groups())
+    if heading == HIGHLIGHTS_HEADING:
+        title, _, description = line.partition('：')
+        _, link, compare = description.rpartition(' [官方对比](')
+        if link and '...' in compare:
+            # The subject and destination identify the change independently of
+            # the previous base and of intermittent topic classification.
+            return heading, title, compare.rsplit('...', 1)[1]
+    return heading, line
+
+
+def reported_details(body: str):
+    _, sections = report_sections(body)
+    for heading, content in sections:
+        for _, rows in detail_blocks(content):
+            for line in rows or ():
+                yield detail_key(heading, line)
+
+
+def pending_summary(markdown: str, reported: set[tuple]) -> str:
+    introduction, sections = report_sections(markdown)
+    if not reported or not sections:
+        return markdown
+    repeated_channels = set()
+    updated = []
+    for heading, content in sections:
+        blocks = []
+        new_rows = False
+        for prefix, rows in detail_blocks(content):
+            if rows is None:
+                blocks.append(prefix)
+                continue
+            fresh = []
+            for line in rows:
+                key = detail_key(heading, line)
+                if key in reported:
+                    if heading == MANAGER_HEADING and len(key) == 4:
+                        repeated_channels.add(key[1:3])
+                    continue
+                if heading == HIGHLIGHTS_HEADING and (topic := MANAGER_HIGHLIGHT.fullmatch(line)):
+                    source, channels, description = topic.groups()
+                    remaining = [channel for channel in channels.split('、')
+                                 if (source, channel) not in repeated_channels]
+                    if not remaining:
+                        continue
+                    line = f'- {source} {"、".join(remaining)}：{description}'
+                fresh.append(line)
+            if fresh:
+                new_rows = True
+                blocks.append(prefix + fresh)
+            elif blocks and blocks[-1] and blocks[-1][-1].endswith('：'):
+                blocks.pop()
+        if new_rows:
+            updated.append(f'### {heading}\n\n' + '\n\n'.join('\n'.join(block) for block in blocks if block))
+    if not updated:
+        return ''
+    return REPORT_HEADING + '\n' + introduction.rstrip() + '\n\n' + '\n\n'.join(updated)
+
+
+def comment_body(report: dict, repository: str, number: int, state: str, commit: str | None,
+                 *, summary: str | None = None) -> str:
     from official_sync_report import report_preview
     owner, _ = validate_repository(repository)
     lines = [marker(state, report['digest']), '', '@' + owner + ' ' + (
@@ -168,7 +256,8 @@ def comment_body(report: dict, repository: str, number: int, state: str, commit:
         lines.extend(['手动同步：打开 **Actions → 检查并同步官方更新 → Run workflow**，将 **operation** 选择为 **同步官方更新**；也可以检查本 PR 的差异后手动合并。', ''])
     else:
         lines.extend([f'合并提交：https://github.com/{repository}/commit/{commit}', ''])
-    lines.extend(['本次更新范围和实际构建引用以以下明细为准，没有自动编译 APK 或内核。', '', report_preview(report['summary_markdown'].strip()), ''])
+    lines.extend(['本次更新范围和实际构建引用以以下明细为准，没有自动编译 APK 或内核。', '',
+                  report_preview((report['summary_markdown'] if summary is None else summary).strip()), ''])
     body = '\n'.join(lines)
     if len(body.encode('utf-8')) > MAX_COMMENT:
         raise NotificationError('Official update detail exceeds the notification comment budget')
@@ -195,22 +284,31 @@ def notify(report: dict, repository: str, pull_request: str | int, state: str, *
             or repo.get('default_branch') != base):
         raise NotificationError('Notifications must target the selected repository default branch')
     merged = verify_pr(api.request(f'/pulls/{number}'), repository, base, number, state, commit)
-    body = comment_body(report, repository, number, state, merged)
     expected, duplicate = marker(state, report['digest']), False
+    reported = set()
     for page in range(1, MAX_PAGES + 1):
         batch = api.request(f'/issues/{number}/comments?per_page=100&page={page}')
         if (not isinstance(batch, list) or len(batch) > 100
                 or any(not isinstance(item, dict) or not isinstance(item.get('body'), str)
                        or not isinstance(item.get('user'), dict) for item in batch)):
             raise NotificationError('GitHub returned an invalid notification comment inventory')
-        duplicate |= any(item['user'].get('type') == 'Bot' and item['user'].get('login') == BOT
-                         and expected in item['body'].splitlines() for item in batch)
+        for item in batch:
+            if item['user'].get('type') != 'Bot' or item['user'].get('login') != BOT:
+                continue
+            lines = item['body'].splitlines()
+            duplicate |= expected in lines
+            if state == 'pending' and lines and PENDING_MARKER.fullmatch(lines[0]):
+                reported.update(reported_details(item['body']))
         if len(batch) < 100:
             break
     else:
         raise NotificationError('Too many PR comments to deduplicate safely; no notification posted')
     if duplicate:
         return {**result, 'reason': 'already_notified'}
+    summary = pending_summary(report['summary_markdown'], reported) if state == 'pending' else None
+    if summary == '':
+        return {**result, 'reason': 'no_new_details'}
+    body = comment_body(report, repository, number, state, merged, summary=summary)
     posted = api.request(f'/issues/{number}/comments', document={'body': body})
     if not isinstance(posted, dict) or type(posted.get('id')) is not int or posted['id'] <= 0:
         raise NotificationError('GitHub did not confirm the notification comment')

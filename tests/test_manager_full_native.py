@@ -189,7 +189,7 @@ class FullNativeTests(unittest.TestCase):
                 # x86 payload merely because its artifact download succeeded.
                 self.assertFalse((source / 'userspace/ksud/bin/x86_64').exists())
 
-    def apk(self, missing=None, *, abis=None):
+    def apk(self, missing=None, *, abis=None, with_init=False):
         # Small structural ELF fixtures; these are never exported as binaries.
         path = self.f.root / 'fixture.apk'
         with zipfile.ZipFile(path, 'w') as archive:
@@ -202,8 +202,69 @@ class FullNativeTests(unittest.TestCase):
                 struct.pack_into('<H', raw, 16, 3)
                 struct.pack_into('<H', raw, 18, machine)
                 archive.writestr('lib/' + abi + '/libkernelsu.so', raw)
-                archive.writestr('lib/' + abi + '/libksud.so', raw + b'busybox\0')
+                assets = b'busybox\0' + (b'ksuinit\0' if with_init else b'')
+                archive.writestr('lib/' + abi + '/libksud.so', raw + assets)
         return path
+
+    def fina_build(self):
+        # v2.0.4 tracks two prebuilts, but builds and stages all three ABIs.
+        abis = ('arm64-v8a', 'x86_64', 'riscv64')
+        gradle = self.source / 'manager/app/build.gradle.kts'
+        gradle.write_text(gradle.read_text().replace('"armeabi-v7a", ', ''))
+        for arch in ('aarch64', 'x86_64'):
+            path = self.source / 'userspace/ksud/bin' / arch / 'ksuinit'
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b'upstream prebuilt')
+        self.f.git('add', 'manager', 'userspace')
+        self.f.git('commit', '--quiet', '-m', 'FinaSU tracked ksuinit')
+        native.check_original_assets(self.source)
+        for abi in abis:
+            arch, triple, machine = native.ABIS[abi]
+            init = bytearray(b'\x7fELF\x02\x01\x01' + b'\0' * 57)
+            struct.pack_into('<HH', init, 16, 2, machine)
+            for directory in (self.source / 'target' / triple / 'release',
+                              self.source / 'userspace/ksud/bin' / arch):
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / 'ksuinit').write_bytes(init)
+        return self.apk(abis=abis, with_init=True)
+
+    @mock.patch.dict('os.environ', {'KSU_VARIANT': 'FinaSU'})
+    def test_fina_rebuilt_init_is_accepted_only_after_build_and_only_for_fina(self):
+        apk = self.fina_build()
+        with self.assertRaisesRegex(ValueError, 'removed or changed.*aarch64/ksuinit'):
+            native.check_original_assets(self.source)
+        with mock.patch.dict('os.environ', {'KSU_VARIANT': 'KernelSU'}):
+            with self.assertRaisesRegex(ValueError, 'removed or changed.*aarch64/ksuinit'):
+                native.verify_apk(self.source, apk)
+        self.assertEqual(['arm64-v8a', 'x86_64', 'riscv64'], native.verify_apk(self.source, apk)['abis'])
+        original = (self.f.assets / 'busybox').read_bytes()
+        (self.f.assets / 'busybox').write_bytes(b'tampered')
+        with self.assertRaisesRegex(ValueError, 'removed or changed.*busybox'):
+            native.verify_apk(self.source, apk)
+        (self.f.assets / 'busybox').write_bytes(original)
+        with self.assertRaisesRegex(ValueError, 'daemon lost.*ksuinit'):
+            native.verify_apk(self.source, self.apk(abis=native.official_abis(self.source)))
+
+    @mock.patch.dict('os.environ', {'KSU_VARIANT': 'FinaSU'})
+    def test_fina_checks_every_staged_init_against_its_own_release_binary(self):
+        apk = self.fina_build()
+        for arch in ('aarch64', 'x86_64', 'riscv64'):
+            with self.subTest(arch=arch):
+                path = self.source / 'userspace/ksud/bin' / arch / 'ksuinit'
+                built = path.read_bytes()
+                path.write_bytes(built + b'tampered')
+                with self.assertRaisesRegex(ValueError, 'removed or changed.*' + arch + '/ksuinit'):
+                    native.verify_apk(self.source, apk)
+                path.write_bytes(built)
+        output = self.source / 'target/x86_64-linux-android/release/ksuinit'
+        output.rename(output.with_suffix('.old'))
+        with self.assertRaisesRegex(ValueError, 'ksuinit'):
+            native.verify_apk(self.source, apk)
+        wrong_arch = (self.f.assets / 'ksuinit').read_bytes()
+        output.write_bytes(wrong_arch)
+        (self.source / 'userspace/ksud/bin/x86_64/ksuinit').write_bytes(wrong_arch)
+        with self.assertRaisesRegex(ValueError, 'ksuinit'):
+            native.verify_apk(self.source, apk)
 
     def test_full_apk_keeps_every_original_architecture(self):
         self.assertEqual(list(native.ABIS), native.verify_apk(self.source, self.apk())['abis'])

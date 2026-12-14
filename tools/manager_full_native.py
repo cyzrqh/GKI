@@ -61,11 +61,34 @@ def original_assets(source: Path, arch: str) -> dict[str, bytes]:
     return result
 
 
-def check_original_assets(source: Path) -> None:
+def executable_for_abi(raw: bytes, abi: str) -> bool:
+    arch, _, machine = ABIS[abi]
+    elf_class = 1 if arch == 'arm' else 2
+    return (len(raw) >= (52 if elf_class == 1 else 64)
+            and raw[:7] == b'\x7fELF' + bytes((elf_class, 1, 1))
+            and struct.unpack_from('<H', raw, 16)[0] in (2, 3)
+            and struct.unpack_from('<H', raw, 18)[0] == machine)
+
+
+def check_original_assets(source: Path, *, after_build: bool = False) -> None:
+    rebuilt_fina = after_build and selected_variant() == 'FinaSU'
     for abi in official_abis(source):
-        for name, raw in original_assets(source, ABIS[abi][0]).items():
+        arch, triple, _ = ABIS[abi]
+        expected = original_assets(source, arch)
+        if rebuilt_fina:
+            # FinaSU v2.0.4 tracks some ksuinit prebuilts. Its release build
+            # stages the freshly compiled binary for every ABI, tracked or not.
+            output = source / 'target' / triple / 'release/ksuinit'
+            if (output.resolve() != output.absolute() or not output.is_file()
+                    or not 64 <= output.stat().st_size <= 64 * 1024 * 1024):
+                raise ValueError('Missing or invalid FinaSU ksuinit build output for ' + abi)
+            init = output.read_bytes()
+            if not executable_for_abi(init, abi):
+                raise ValueError('FinaSU ksuinit has the wrong ELF architecture for ' + abi)
+            expected[f'userspace/ksud/bin/{arch}/ksuinit'] = init
+        for name, raw in expected.items():
             path = source / name
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != raw:
+            if path.resolve() != path.absolute() or not path.is_file() or path.read_bytes() != raw:
                 raise ValueError('An existing official native asset was removed or changed: ' + name)
 
 
@@ -195,14 +218,10 @@ def verify_apk(source: Path, apk: Path, *, expected_abis: tuple[str, ...] | None
             raise ValueError('APK architecture set differs from the selected official source: ' + str(sorted(actual)))
         records = []
         for abi in expected:
-            arch, _, machine = ABIS[abi]
+            arch = ABIS[abi][0]
             for name in ('libksud.so', 'libkernelsu.so'):
                 raw = archive.read('lib/' + abi + '/' + name)
-                elf_class = 1 if arch == 'arm' else 2
-                if (len(raw) < (52 if elf_class == 1 else 64)
-                        or raw[:7] != b'\x7fELF' + bytes((elf_class, 1, 1))
-                        or struct.unpack_from('<H', raw, 16)[0] not in (2, 3)
-                        or struct.unpack_from('<H', raw, 18)[0] != machine):
+                if not executable_for_abi(raw, abi):
                     raise ValueError('APK is missing an executable native component for ' + abi)
             daemon = archive.read('lib/' + abi + '/libksud.so')
             assets = source / 'userspace/ksud/bin' / arch
@@ -217,7 +236,7 @@ def verify_apk(source: Path, apk: Path, *, expected_abis: tuple[str, ...] | None
                 if member not in names:
                     raise ValueError('APK removed an original JNI component: ' + member)
             records.append({'abi': abi, 'daemon_sha256': hashlib.sha256(daemon).hexdigest()})
-    check_original_assets(source)
+    check_original_assets(source, after_build=True)
     return {'abis': list(expected), 'native_components': records}
 
 

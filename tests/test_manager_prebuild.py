@@ -26,6 +26,7 @@ from manager_variants import MANAGERS
 from prebuilt_manager_history import WORKFLOW_API, WORKFLOW_PATH, run_artifacts, successful_runs, verified_artifact
 import resolve_build_sources as sources
 from resolve_build_sources import NoStableRelease, REPOSITORIES, SourceResolutionError
+from sukisu_official_source import SukiSUUnavailable
 from wait_manager_identity import IdentityError
 from workflow_jobs import updater_workflow
 
@@ -163,6 +164,46 @@ class ManagerPrebuildTest(unittest.TestCase):
                 patch('manager_prebuild.write_outputs') as outputs, redirect_stderr(io.StringIO()):
             self.assertEqual(main(['discover']), 1)
         outputs.assert_not_called()
+
+    def test_nova_outage_never_queues_partial_or_stale_refs_with_or_without_cache(self):
+        previous = approved_channels()
+        channels = approved_channels()
+        channels['SukiSU'][STABLE] = (ref(95), 'v9.5')
+        channels['FinaSU'][LATEST] = (ref(96), 'master')
+
+        def lookup(repository, tier, custom_ref):
+            name = next(key for key in MANAGERS if REPOSITORIES[key] == repository)
+            if name == 'SukiSU' and tier == LATEST:
+                raise SukiSUUnavailable('connection interrupted')
+            if tier not in channels[name]:
+                raise NoStableRelease()
+            return channels[name][tier]
+
+        for cached in (previous, {}):
+            with self.subTest(warm=bool(cached)), patch('manager_prebuild.official_selection', side_effect=lookup), \
+                    patch('manager_prebuild.load_previous', return_value=cached), \
+                    patch('manager_prebuild.write_outputs') as outputs, redirect_stderr(io.StringIO()) as errors, \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(0, main(['discover', '--previous', 'previous.json']))
+            data = outputs.call_args.args[0]
+            self.assertIn('::warning::', errors.getvalue())
+            for key in ('matrix', 'lkm_matrix'):
+                variants = {row['variant'] for row in json.loads(data[key])['include']}
+                self.assertEqual({'FinaSU'} if cached else set(MANAGERS) - {'SukiSU'}, variants)
+            if cached:
+                saved = validate_state(json.loads(data['state']))
+                self.assertEqual(previous['SukiSU'], saved['SukiSU'])
+                self.assertEqual(channels['FinaSU'], saved['FinaSU'])
+                self.assertEqual(['SukiSU'], [row['variant'] for row in plan(channels, saved)[0]['include']])
+            else:
+                self.assertEqual(('', 'false'), (data['state'], data['state_changed']))
+
+    def test_cold_start_deferral_still_validates_all_remaining_channels(self):
+        channels = approved_channels()
+        channels.pop('SukiSU')
+        channels['BakaSU'][LATEST] = ('invalid', 'main')
+        with self.assertRaises(ValueError):
+            plan(channels, {}, deferred={'SukiSU'})
 
     def test_missing_official_stable_is_omitted_without_retrying_or_using_approved_state(self):
         channels = approved_channels()
@@ -326,6 +367,7 @@ class ManagerPrebuildTest(unittest.TestCase):
         self.assertTrue(all('uses' not in workflow['jobs'][name] for name in (
             'prebuild-manager-sources', 'prebuild-manager-native', 'prebuild-manager-apks')))
         recorder = workflow['jobs']['record-manager-prebuild']
+        self.assertIn("manager_prebuild_state != ''", recorder['if'])
         self.assertIn("prebuild-manager-apks.result == 'success'", recorder['if'])
         self.assertIn("prebuild-manager-apks.result == 'skipped'", recorder['if'])
         self.assertIn("manager_prebuild_state_changed == 'true'", recorder['if'])

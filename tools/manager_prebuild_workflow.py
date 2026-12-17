@@ -32,7 +32,7 @@ def record_job() -> dict:
     return {
         'name': '记录已验证的官方版本状态',
         'needs': ['check-upstream', 'prebuild-manager-apks'],
-        'if': f"always() && !cancelled() && ({recorded})",
+        'if': f"always() && !cancelled() && {CHECK_OUTPUTS}state != '' && ({recorded})",
         'runs-on': 'ubuntu-24.04',
         'timeout-minutes': 4,
         'permissions': {'contents': 'read', 'actions': 'write'},

@@ -16,6 +16,7 @@ from prebuilt_manager_history import named_artifacts, verified_artifact
 from resolve_build_sources import (REPOSITORIES, SHA, NoStableRelease, SourceResolutionError,
                                    official_selection, validate_ref)
 from reusable_manager_apk import recipe_hash
+from sukisu_official_source import SukiSUUnavailable
 from wait_manager_identity import GitHubReader, IdentityError, positive_integer
 
 
@@ -49,11 +50,16 @@ def state_document(channels: ChannelSources) -> dict:
 def validate_state(document: object) -> ChannelSources:
     if (not isinstance(document, dict) or set(document) != {'schema_version', 'recipe_sha256', 'channels'}
             or type(document['schema_version']) is not int or document['schema_version'] != STATE_VERSION
-            or document['recipe_sha256'] != recipe_hash(ROOT)
-            or not isinstance(document['channels'], dict) or set(document['channels']) != set(MANAGERS)):
+            or document['recipe_sha256'] != recipe_hash(ROOT)):
+        raise ValueError('无效的管理器预编译记录')
+    return validate_channels(document['channels'], set(MANAGERS))
+
+
+def validate_channels(channels: object, expected: set[str]) -> ChannelSources:
+    if not isinstance(channels, dict) or set(channels) != expected:
         raise ValueError('无效的管理器预编译记录')
     result = {}
-    for variant, selected in document['channels'].items():
+    for variant, selected in channels.items():
         if (not isinstance(selected, dict) or LATEST not in selected
                 or selected.keys() - CHANNELS.keys() - LEGACY_CHANNELS):
             raise ValueError('无效的管理器预编译版本记录')
@@ -95,11 +101,23 @@ def restore_previous(reader: GitHubReader, repository: str, branch: str, current
     return {}
 
 
-def plan(channels: ChannelSources, previous: ChannelSources) -> tuple[dict, dict]:
-    state = state_document(channels)
-    validate_state(state)
+def plan(channels: ChannelSources, previous: ChannelSources, *,
+         deferred: set[str] | None = None) -> tuple[dict, dict | None]:
+    # Preserve only previously verified observations for a deferred source.
+    # On a cold start build the other managers without saving a partial record.
+    deferred = deferred or set()
+    recorded = {**channels, **{name: previous[name] for name in deferred if name in previous}}
+    state = state_document(recorded)
+    missing = deferred - previous.keys()
+    if missing:
+        validate_channels(state['channels'], set(MANAGERS) - missing)
+        state = None
+    else:
+        validate_state(state)
     rows = []
     for variant in MANAGERS:
+        if variant in deferred:
+            continue
         targets = {}
         for tier, label in CHANNELS.items():
             if tier not in channels[variant]:
@@ -123,7 +141,7 @@ def compact(document: dict) -> str:
     return json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
-def discover_channels() -> ChannelSources:
+def discover_channels(*, deferred: set[str] | None = None) -> ChannelSources:
     channels = {}
     for variant in MANAGERS:
         channels[variant] = {}
@@ -134,6 +152,14 @@ def discover_channels() -> ChannelSources:
             except NoStableRelease:
                 if tier != STABLE:
                     raise
+            except SukiSUUnavailable:
+                if variant != 'SukiSU' or deferred is None:
+                    raise
+                # A half-read pair cannot establish a new channel or a removal.
+                del channels[variant]
+                deferred.add(variant)
+                print('::warning::SukiSU-Nova 官方源重试后仍不可用，暂缓两个渠道的预编译，下次重新检查。', file=sys.stderr)
+                break
     return channels
 
 
@@ -156,18 +182,20 @@ def main(argv: list[str] | None = None) -> int:
             args.output.write_text(compact(state_document(channels)) + '\n',
                                    encoding='utf-8', newline='\n')
         else:
-            selected = discover_channels()
+            deferred = set()
+            selected = discover_channels(deferred=deferred)
             previous = load_previous(args.previous) if args.previous else {}
             if not previous and args.artifact_history_branch:
                 repository = os.environ['GITHUB_REPOSITORY']
                 run_id = positive_integer(os.environ['GITHUB_RUN_ID'], 'current run ID')
                 previous = restore_previous(GitHubReader(repository), repository, args.artifact_history_branch, run_id)
-            matrix, state = plan(selected, previous)
+            matrix, state = plan(selected, previous, deferred=deferred)
             ddk = load_ddk_matrix(ROOT)
             lkm_matrix = {'include': [{**row, **item} for row in matrix['include'] for item in ddk]}
-            outputs = {'matrix': compact(matrix), 'state': compact(state),
+            changed = state is not None and any(previous.get(name) != tiers for name, tiers in selected.items())
+            outputs = {'matrix': compact(matrix), 'state': compact(state) if state is not None else '',
                        'lkm_matrix': compact(lkm_matrix),
-                       'state_changed': str(selected != previous).lower(),
+                       'state_changed': str(changed).lower(),
                        'pending': 'true' if matrix['include'] else 'false'}
             write_outputs(outputs)
             if not os.environ.get('GITHUB_OUTPUT'):

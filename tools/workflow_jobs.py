@@ -101,6 +101,7 @@ fi
                       'key': 'gki-official-catalog-v1-${{ github.run_id }}-${{ github.run_attempt }}'}},
             {'name': '汇总官方更新', 'id': 'probe',
              'env': {'OFFICIAL_CHANGED': '${{ steps.official.outputs.has_updates }}',
+                     'SUKISU_DEFERRED': '${{ steps.official.outputs.sukisu_deferred }}',
                      'CATALOG_CHANGED': '${{ steps.catalog.outputs.has_updates }}',
                      'SUSFS_CHANGED': '${{ steps.susfs.outputs.has_updates }}',
                      'OPLUS_CHANGED': '${{ steps.oplus.outputs.has_updates }}',
@@ -128,10 +129,13 @@ snapshot = [json.loads(os.environ['OFFICIAL_CANDIDATES']) if official_ok else No
             json.loads(os.environ['OPLUS_CANDIDATES']) if oplus_ok else None,
             {'official_ok': official_ok, 'catalog_ok': catalog_ok,
              'susfs_ok': susfs_ok, 'oplus_ok': oplus_ok}]
+deferred = os.environ.get('SUKISU_DEFERRED') == 'true'
+if deferred:
+    snapshot[-1]['sukisu_deferred'] = True
 digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
     output.write(f"has_updates={str(changed).lower()}\\nheads_marker=<!-- gki-official-heads:sha256={digest} -->\\n")
-    output.write(f"partial_failure={str(not (official_ok and catalog_ok and susfs_ok and oplus_ok)).lower()}\\n")
+    output.write(f"partial_failure={str(deferred or not (official_ok and catalog_ok and susfs_ok and oplus_ok)).lower()}\\n")
 PY
 '''},
             {'name': '恢复管理器版本号的官方 Git 历史', 'uses': 'actions/cache/restore@v5',
@@ -163,7 +167,7 @@ PY
                       'key': 'gki-manager-compatibility-v1-${{ github.run_id }}-${{ github.run_attempt }}',
                       'restore-keys': 'gki-manager-compatibility-v1-'}},
             {'name': '分别验证管理器版本并保留已有可用版本', 'id': 'manager-approval',
-             'if': MANUAL_SYNC + " && steps.official.outcome == 'success' && steps.prepare-sources.outputs.official_result != 'failure'",
+             'if': MANUAL_SYNC + " && steps.official.outcome == 'success' && steps.official.outputs.sukisu_deferred != 'true' && steps.prepare-sources.outputs.official_result != 'failure'",
              'env': {'GH_TOKEN': '${{ github.token }}'},
              'run': '''python3 tools/verify_manager_update.py --root . --sources data/upstream-candidates.json \\
   --source-cache "$RUNNER_TEMP/gki-manager-compatibility" \\
@@ -173,6 +177,7 @@ PY
              'if': "steps.probe.outputs.has_updates == 'true' || steps.manager-approval.outputs.approved_changed == 'true'",
              'env': {'GH_TOKEN': '${{ github.token }}',
                      'PREPARED_PARTIAL': '${{ steps.prepare-sources.outputs.partial_failure }}',
+                     'SUKISU_DEFERRED': '${{ steps.official.outputs.sukisu_deferred }}',
                      'SUSFS_CHANGED': '${{ steps.susfs.outputs.has_updates }}',
                      'OPLUS_CHANGED': '${{ steps.oplus.outputs.has_updates }}',
                      'OFFICIAL_CANDIDATES': '${{ steps.official.outputs.candidates_json }}',
@@ -202,7 +207,10 @@ official_ok = os.environ['OFFICIAL_RESULT'] == 'success'
 catalog_ok = os.environ['CATALOG_RESULT'] == 'success'
 susfs_ok = os.environ['SUSFS_RESULT'] == 'success'
 oplus_ok = os.environ['OPLUS_RESULT'] == 'success'
-status = ('管理器/SUSFS 官方源：' + ('检查完成' if official_ok else '检查失败，未确认有无更新') +
+official_status = '检查完成' if official_ok else '检查失败，未确认有无更新'
+if os.environ.get('SUKISU_DEFERRED') == 'true' and official_ok:
+    official_status = 'SukiSU-Nova 暂不可用，保留上次记录，待重新检查后才能同步。其余来源已检查'
+status = ('管理器/SUSFS 官方源：' + official_status +
           '；Android GKI：' + ('检查完成' if catalog_ok else '检查失败，未确认有无更新') +
           '；SUSFS 构建来源：' + ('检查完成' if susfs_ok else '检查失败，未确认有无更新') +
           '；欧加真：' + ('检查完成' if oplus_ok else '检查失败，未确认有无更新'))
@@ -286,6 +294,7 @@ python3 tools/auto_merge_official_update.py --pull-request "$number" --base "$DE
                      'HAS_UPDATES': '${{ steps.update.outputs.has_updates || steps.probe.outputs.has_updates }}',
                      'PENDING_MANAGERS': '${{ steps.manager-approval.outputs.pending_slots }}',
                      'EXISTING_PR': '${{ steps.guard.outputs.pull_request_url }}',
+                     'SUKISU_DEFERRED': '${{ steps.official.outputs.sukisu_deferred }}',
                      'OFFICIAL_RESULT': '${{ steps.prepare-sources.outputs.official_result || steps.official.outcome }}',
                      'CATALOG_RESULT': '${{ steps.prepare-sources.outputs.catalog_result || steps.catalog.outcome }}',
                      'SUSFS_RESULT': '${{ steps.prepare-sources.outputs.susfs_result || steps.susfs.outcome }}',
@@ -298,10 +307,13 @@ elif [ -n "$EXISTING_PR" ]; then
   printf '官方更新仍待同步，请查看校验或合并步骤：%s\\n' "$EXISTING_PR" >> "$GITHUB_STEP_SUMMARY"
 elif [ -n "$PENDING_MANAGERS" ] && [ "$PENDING_MANAGERS" != 0 ]; then
   printf '有 %s 个管理器版本仍待适配，继续使用已验证的版本。\\n' "$PENDING_MANAGERS" >> "$GITHUB_STEP_SUMMARY"
-elif [ "$OFFICIAL_RESULT" = success ] && [ "$CATALOG_RESULT" = success ] && [ "$SUSFS_RESULT" = success ] && [ "$OPLUS_RESULT" = success ] && [ "$HAS_UPDATES" = false ]; then
+elif [ "$SUKISU_DEFERRED" != true ] && [ "$OFFICIAL_RESULT" = success ] && [ "$CATALOG_RESULT" = success ] && [ "$SUSFS_RESULT" = success ] && [ "$OPLUS_RESULT" = success ] && [ "$HAS_UPDATES" = false ]; then
   echo '未发现新的管理器、SUSFS、GKI 或欧加真来源更新。' >> "$GITHUB_STEP_SUMMARY"
 elif [ "$HAS_UPDATES" = true ]; then
   echo '已发现官方更新；请查看待同步 PR，或检查分支归属、令牌及 PR 步骤。' >> "$GITHUB_STEP_SUMMARY"
+fi
+if [ "$SUKISU_DEFERRED" = true ]; then
+  echo 'SukiSU-Nova 官方源暂不可用。本次仅保留上次记录，待重新检查后才能合并同步。' >> "$GITHUB_STEP_SUMMARY"
 fi
 if [ -f "$RUNNER_TEMP/official-sync-report.md" ]; then
   printf '\\n' >> "$GITHUB_STEP_SUMMARY"

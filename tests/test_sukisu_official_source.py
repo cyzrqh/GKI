@@ -1,14 +1,15 @@
 """Exercise the official host migration across resolver, prebuild and notices."""
 import base64
 import hashlib
-from http.client import IncompleteRead
+from http.client import BadStatusLine, IncompleteRead
 import json
 import os
 from pathlib import Path
+from ssl import SSLCertVerificationError, SSLEOFError
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import resolve_build_sources as sources
@@ -123,11 +124,31 @@ class OfficialSukiSourceTests(unittest.TestCase):
     def test_source_outage_fails_without_using_the_stale_github_archive(self):
         opener = MagicMock()
         opener.open.side_effect = HTTPError(official.API, 503, 'Unavailable', {}, None)
-        with patch.object(official, 'build_opener', return_value=opener), \
+        with patch.object(official, 'build_opener', return_value=opener), patch.object(official.time, 'sleep'), \
                 patch.object(sources, 'build_opener') as github:
-            with self.assertRaises(sources.SourceResolutionError):
+            with self.assertRaises(official.SukiSUUnavailable):
                 sources.official_selection(REPO, 'Latest(最新)', '')
+        self.assertEqual(3, opener.open.call_count)
         github.assert_not_called()
+
+    def test_tls_interruption_is_retryable_but_certificate_and_metadata_failures_are_not_deferred(self):
+        with patch.object(official, 'build_opener') as opener, patch.object(official.time, 'sleep'):
+            request = opener.return_value.open
+            request.side_effect = URLError(SSLEOFError('TLS EOF'))
+            with self.assertRaises(official.SukiSUUnavailable):
+                official.official_json()
+            self.assertEqual(3, request.call_count)
+            for failure in (BadStatusLine('malformed'), URLError(SSLCertVerificationError('bad certificate')),
+                            HTTPError(official.API, 403, 'Forbidden', {}, None)):
+                request.side_effect = failure
+                with self.assertRaises(sources.SourceResolutionError) as caught:
+                    official.official_json()
+                self.assertNotIsInstance(caught.exception, official.SukiSUUnavailable)
+            request.side_effect = None
+            request.return_value = self.response('', {'id': 4, 'full_name': 'shirkneko/SukiSU'})
+            with self.assertRaises(sources.SourceResolutionError) as caught:
+                official.official_json()
+            self.assertNotIsInstance(caught.exception, official.SukiSUUnavailable)
 
     def test_redirects_bad_identity_and_invalid_comparison_are_rejected(self):
         response = self.response('', {'id': 3, 'full_name': 'other/SukiSU'})

@@ -10,6 +10,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -291,6 +292,12 @@ def observe_versions(before_snapshot: dict | None, after_snapshot: dict | None,
                         cutoff -= BUDGET / 2
                 else:
                     row.update(ref=source['branch'], commit=source['head'])
+                if variant == 'SukiSU' and os.environ.get('SUKISU_DEFERRED') == 'true':
+                    # The probe exhausted this host's retries. Do not query it
+                    # again or present the retained history as a live version.
+                    if channel == '测试版' and source.get('development'):
+                        row.update(ref=None, commit=None)
+                    continue
                 try:
                     reference = row['commit']
                     count = history(reference, cutoff)

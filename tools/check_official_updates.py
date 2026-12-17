@@ -22,6 +22,7 @@ from resolve_build_sources import (NoRedirect as GitHubNoRedirect, NoStableRelea
                                    github_commit, github_json, source_repository_web, validate_ref)
 from shared_susfs_source import OFFICIAL as SUSFS_GIT_URL
 from snapshot_ksu_source import GitCommandError, SnapshotError, git
+from sukisu_official_source import SukiSUUnavailable
 from susfs_sync_transport import retry_delay
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,12 +58,14 @@ def github_lookup(label: str, function, *arguments, **keywords):
     for attempt in range(LOOKUP_ATTEMPTS):
         try:
             return function(*arguments, **keywords)
-        except NoStableRelease:
+        except (NoStableRelease, SukiSUUnavailable):
             raise
         except SourceResolutionError as error:
             # Only these constant messages come from the shared HTTP client.
             # Ref, redirect, size and shape failures cannot be fixed by retries.
             if str(error) not in transient:
+                if arguments and arguments[0] == SUKISU:
+                    raise UpdateError(f'{label}: SukiSU-Nova Forgejo response or identity validation failed') from None
                 category = ('response exceeds size limit' if str(error) == 'GitHub source lookup response is too large'
                             else 'invalid or unexpected GitHub metadata')
                 raise UpdateError(f'{label}: {category}') from None
@@ -305,8 +308,11 @@ def fetch_snapshot(current: dict) -> dict:
                     or not isinstance(commit.get('sha'), str) or not SHA.fullmatch(commit['sha'])):
                 raise UpdateError('Official SukiSU development branch did not return its exact branch and full commit SHA')
             development = {'branch': 'dev', 'head': commit['sha'].lower()}
-    return validate_snapshot({'schema_version': 1,
-                              'sukisu': {'branch': branch, 'head': head, 'release': release, 'development': development},
+    return fetch_remaining_sources({'branch': branch, 'head': head, 'release': release, 'development': development})
+
+
+def fetch_remaining_sources(sukisu: dict) -> dict:
+    return validate_snapshot({'schema_version': 1, 'sukisu': sukisu,
                               'bakasu': fetch_bakasu_snapshot(),
                               **{key: fetch_additional_snapshot(variant) for key, variant in ADDITIONAL_TRACKS.items()},
                               'susfs': gitlab_heads()})
@@ -413,7 +419,7 @@ def candidate_path(root: Path) -> Path:
     return path
 
 
-def acknowledged(root: Path) -> dict | None:
+def acknowledged_snapshot(root: Path) -> dict | None:
     path = candidate_path(root)
     if not path.exists():
         return None
@@ -427,7 +433,12 @@ def acknowledged(root: Path) -> dict | None:
     state = head_state(snapshot)
     if document.get('acknowledged_heads') != state:
         raise UpdateError('Official candidate acknowledgement does not match its source snapshot')
-    return state
+    return snapshot
+
+
+def acknowledged(root: Path) -> dict | None:
+    snapshot = acknowledged_snapshot(root)
+    return head_state(snapshot) if snapshot else None
 
 
 def changes(current: dict, snapshot: dict) -> list[dict[str, str]]:
@@ -539,12 +550,26 @@ def main(argv=None) -> int:
         root = args.root.resolve()
         current = baseline(root)
         stage = 'previous official snapshot'
-        previous = acknowledged(root)
+        previous = acknowledged_snapshot(root)
         stage = 'official source lookup'
-        snapshot = validate_snapshot(json.loads(args.candidates_json)) if args.candidates_json is not None else fetch_snapshot(current)
+        deferred = False
+        if args.candidates_json is not None:
+            snapshot = validate_snapshot(json.loads(args.candidates_json))
+        else:
+            try:
+                snapshot = fetch_snapshot(current)
+            except SukiSUUnavailable:
+                if not args.check_only or previous is None:
+                    raise UpdateError('SukiSU-Nova Forgejo unavailable. Cannot prepare or verify a snapshot.') from None
+                # Discard any partially observed refs. This is the complete
+                # acknowledged record and cannot advance either Nova channel.
+                deferred = True
+                print('::warning::SukiSU-Nova 官方源重试后仍不可用，保留上次记录。本次未核实该来源，继续检查其他来源。', file=sys.stderr)
+                snapshot = fetch_remaining_sources(previous['sukisu'])
         updates = changes(current, snapshot)
-        needed = bool(updates) and previous != head_state(snapshot)
+        needed = bool(updates) and (previous is None or head_state(previous) != head_state(snapshot))
         values = {'has_updates': str(needed).lower(), 'title': TITLE, 'branch': BRANCH,
+                  'sukisu_deferred': str(deferred).lower(),
                   'candidates_json': json.dumps(snapshot, sort_keys=True, separators=(',', ':')),
                   'heads_marker': heads_marker(snapshot)}
         if args.prepare and needed:
@@ -552,7 +577,10 @@ def main(argv=None) -> int:
             body = prepare(root, current, snapshot, updates, args.report_dir)
             values.update(body_path=str(body), changed_files_json=json.dumps([CANDIDATE_PATH]))
         write_outputs(values)
-        print('Official source candidates require compatibility review.' if needed else 'No unacknowledged official source updates.')
+        if deferred:
+            print('SukiSU-Nova check deferred. Other official sources checked.')
+        else:
+            print('Official source candidates require compatibility review.' if needed else 'No unacknowledged official source updates.')
         return 0
     except UpdateError as error:
         # UpdateError messages contain only local labels/validation constants;

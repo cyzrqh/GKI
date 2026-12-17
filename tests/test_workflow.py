@@ -425,6 +425,32 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(values['partial_failure'], str(official != 'success' or catalog != 'success').lower())
                 self.assertRegex(values['heads_marker'], r'^<!-- gki-official-heads:sha256=[0-9a-f]{64} -->$')
 
+    def test_deferred_nova_blocks_sync_and_gives_recovered_checks_a_distinct_marker(self):
+        steps = self.updater['jobs']['check-upstream']['steps']
+        by_id = {step.get('id'): step for step in steps}
+        self.assertIn("steps.official.outputs.sukisu_deferred != 'true'", by_id['manager-approval']['if'])
+        self.assertIn("steps.probe.outputs.partial_failure != 'true'", by_id['sync']['if'])
+        for step in (by_id['probe'], by_id['update'], next(s for s in steps if s['name'] == '记录检查结果')):
+            self.assertEqual('${{ steps.official.outputs.sukisu_deferred }}', step['env']['SUKISU_DEFERRED'])
+        code = by_id['probe']['run'].split("python3 - <<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        directory = ROOT / 'tests' / ('.workflow-probe-' + uuid.uuid4().hex)
+        directory.mkdir()
+        self.addCleanup(shutil.rmtree, directory)
+        markers = set()
+        for deferred in ('true', 'false'):
+            output = directory / deferred
+            env = {'SUKISU_DEFERRED': deferred, 'GITHUB_OUTPUT': str(output)}
+            for source in ('OFFICIAL', 'CATALOG', 'SUSFS', 'OPLUS'):
+                env[source + '_RESULT'] = 'success'
+                env[source + '_CHANGED'] = 'true' if source == 'OFFICIAL' else 'false'
+                env[source + '_CANDIDATES'] = '{}'
+            with patch.dict(os.environ, env):
+                exec(compile(code, '<official probe>', 'exec'), {})
+            values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            self.assertEqual(('true', deferred), (values['has_updates'], values['partial_failure']))
+            markers.add(values['heads_marker'])
+        self.assertEqual(2, len(markers))
+
     def test_partial_prepare_body_reports_failed_catalog_without_parsing_empty_json(self):
         step = next(step for step in self.updater['jobs']['check-upstream']['steps'] if step.get('id') == 'update')
         self.assertNotIn('--apply-candidates-json', step['run'])

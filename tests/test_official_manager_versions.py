@@ -143,6 +143,19 @@ class OfficialManagerVersionTests(unittest.TestCase):
         self.assertEqual(37186, self.row(result)['version_code'])
         self.assertEqual(result['before'], result['after'])
 
+    def test_deferred_nova_does_not_fetch_or_report_a_live_version(self):
+        self.state['sukisu']['development'] = {'branch': 'dev', 'head': 'a' * 40}
+        with mock.patch.dict('os.environ', {'SUKISU_DEFERRED': 'true'}):
+            result = self.observe(self.state)
+        self.assertEqual('partial', result['status'])
+        self.assertEqual('observed', self.row(result, 'BakaSU')['status'])
+        self.assertFalse((self.cache / 'SukiSU.git').exists())
+        for side in ('before', 'after'):
+            self.assertIsNone(self.row(result, side=side)['commit'])
+            for channel in ('正式版', '测试版'):
+                row = self.row(result, channel=channel, side=side)
+                self.assertEqual(('unknown', None), (row['status'], row['version_code']))
+
     def test_slow_nova_host_does_not_block_other_manager_observation(self):
         baka_queried = Event()
 

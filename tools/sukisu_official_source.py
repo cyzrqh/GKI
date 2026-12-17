@@ -8,9 +8,10 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 import json
 import re
+from ssl import SSLCertVerificationError
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
@@ -22,6 +23,10 @@ from resolve_build_sources import (NoRedirect, SourceResolutionError, SHA,
 API = SUKISU_OFFICIAL_ORIGIN + '/api/v1/repos/' + SUKISU_OFFICIAL_REPOSITORY
 MAX_RESPONSE = 8 * 1024 * 1024
 TRANSIENT_HTTP = frozenset((408, 429, 500, 502, 503, 504))
+
+
+class SukiSUUnavailable(SourceResolutionError):
+    """The official host could not be reached after bounded retries."""
 
 
 def _request(resource: str, *, missing: bool = False, timeout: int = 60,
@@ -44,17 +49,23 @@ def _request(resource: str, *, missing: bool = False, timeout: int = 60,
             error.close()
             if missing and code == 404:
                 return None
-            if code in TRANSIENT_HTTP and attempt < 2:
-                time.sleep(attempt + 1)
-                continue
+            if code in TRANSIENT_HTTP:
+                if attempt < 2:
+                    time.sleep(attempt + 1)
+                    continue
+                raise SukiSUUnavailable(f'SukiSU-Nova Forgejo unavailable (HTTP {code})') from None
             raise SourceResolutionError('Official SukiSU source lookup failed (HTTP ' + str(code) + ')') from None
         except ValueError as error:
             raise SourceResolutionError('Official SukiSU source lookup failed') from error
-        except (URLError, HTTPException, OSError) as error:
+        except (URLError, IncompleteRead, OSError) as error:
+            if isinstance(getattr(error, 'reason', error), SSLCertVerificationError):
+                raise SourceResolutionError('SukiSU-Nova Forgejo certificate verification failed') from error
             if attempt < 2:
                 time.sleep(attempt + 1)
                 continue
-            raise SourceResolutionError('Official SukiSU source lookup failed') from error
+            raise SukiSUUnavailable('SukiSU-Nova Forgejo connection failed after 3 attempts') from error
+        except HTTPException as error:
+            raise SourceResolutionError('Invalid SukiSU-Nova Forgejo HTTP response') from error
 
 
 def _read(resource: str, *, missing: bool = False) -> dict | None:

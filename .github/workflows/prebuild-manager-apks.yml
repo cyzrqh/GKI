@@ -1725,9 +1725,9 @@ jobs:
     needs:
     - check-upstream
     - prebuild-manager-apks
-    if: always() && !cancelled() && (needs.prebuild-manager-apks.result == 'success' || (needs.prebuild-manager-apks.result
-      == 'skipped' && needs.check-upstream.outputs.manager_prebuild_pending == 'false' && needs.check-upstream.outputs.manager_prebuild_state_changed
-      == 'true'))
+    if: always() && !cancelled() && needs.check-upstream.outputs.manager_prebuild_state != '' && (needs.prebuild-manager-apks.result
+      == 'success' || (needs.prebuild-manager-apks.result == 'skipped' && needs.check-upstream.outputs.manager_prebuild_pending
+      == 'false' && needs.check-upstream.outputs.manager_prebuild_state_changed == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     permissions:

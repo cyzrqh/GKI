@@ -77,6 +77,56 @@ class OfficialCandidateTests(unittest.TestCase):
         self.assertFalse((self.root / updates.CANDIDATE_PATH).exists())
         self.assertFalse(self.report.exists())
 
+    def test_nova_outage_discards_partial_refs_and_still_checks_other_sources(self):
+        self.snapshot['sukisu']['head'] = NEW
+        self.snapshot['sukisu']['development'] = None
+        self.assertEqual(0, self.invoke('--prepare', fixed=True)[0])
+        original = (self.root / updates.CANDIDATE_PATH).read_bytes()
+        errors = io.StringIO()
+        with patch.object(updates, 'github_json', side_effect=[{'default_branch': 'main'},
+                          updates.SukiSUUnavailable('private response')]), \
+                patch.object(updates, 'github_commit', return_value='e' * 40), \
+                patch.object(updates, 'gitlab_heads', return_value=PINS) as susfs, redirect_stderr(errors):
+            self.assertEqual(0, updates.main(['--check-only', '--root', str(self.root)]))
+        susfs.assert_called_once()
+        outputs = dict(line.split('=', 1) for line in self.output.read_text().splitlines())
+        snapshot = json.loads(outputs['candidates_json'])
+        self.assertEqual('true', outputs['sukisu_deferred'])
+        self.assertEqual('true', outputs['has_updates'])
+        self.assertEqual(self.snapshot['sukisu'], snapshot['sukisu'])
+        self.assertEqual('8' * 40, snapshot['bakasu']['head'])
+        self.assertIn('::warning::', errors.getvalue())
+        self.assertNotIn('private response', errors.getvalue())
+        self.assertEqual(original, (self.root / updates.CANDIDATE_PATH).read_bytes())
+        self.invoke('--prepare', snapshot, fixed=True)
+        with patch.object(updates, 'github_json', side_effect=updates.SukiSUUnavailable('down')), \
+                patch.object(updates, 'gitlab_heads', return_value=PINS), redirect_stderr(io.StringIO()), \
+                redirect_stdout(io.StringIO()) as status:
+            self.assertEqual(0, updates.main(['--check-only', '--root', str(self.root)]))
+        outputs = dict(line.split('=', 1) for line in self.output.read_text().splitlines())
+        self.assertEqual(('false', 'true'), (outputs['has_updates'], outputs['sukisu_deferred']))
+        self.assertIn('deferred', status.getvalue())
+
+    def test_nova_outage_needs_valid_acknowledgement_and_invalid_identity_always_fails(self):
+        args = ['--check-only', '--root', str(self.root)]
+        with patch.object(updates, 'github_json', side_effect=updates.SukiSUUnavailable('down')), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(1, updates.main(args))
+        self.snapshot['sukisu']['head'] = NEW
+        self.invoke('--prepare', fixed=True)
+        with patch.object(updates, 'github_json', side_effect=updates.SourceResolutionError('identity changed')), \
+                redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(1, updates.main(args))
+        self.assertIn('Forgejo', errors.getvalue())
+        self.assertNotIn('GitHub metadata', errors.getvalue())
+        path = self.root / updates.CANDIDATE_PATH
+        document = json.loads(path.read_bytes())
+        document['acknowledged_heads']['sukisu_head'] = BASE
+        path.write_text(json.dumps(document))
+        with patch.object(updates, 'github_json') as fetch, redirect_stderr(io.StringIO()):
+            self.assertEqual(1, updates.main(args))
+        fetch.assert_not_called()
+
     def test_prepare_records_candidates_and_review_body_without_changing_build_pins(self):
         self.snapshot['sukisu']['head'] = NEW
         self.snapshot['susfs']['android14-6.1'] = NEW

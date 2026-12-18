@@ -9,6 +9,7 @@ import re
 LOCAL_MANAGERS = ('SukiSU', 'BakaSU')
 ADDITIONAL_MANAGERS = ('KernelSU-Next', 'KernelSU', 'KowSU', 'FinaSU')
 MANAGERS = LOCAL_MANAGERS + ADDITIONAL_MANAGERS
+# Historical selections are still readable in existing source and release receipts.
 COMBINED_SELECTION = 'SukiSU + BakaSU + KernelSU-Next'
 COMBINED_MANAGERS = ('SukiSU', 'BakaSU', 'KernelSU-Next')
 COMBINED_GROUPS = {
@@ -18,7 +19,13 @@ COMBINED_GROUPS = {
 PUBLIC_SUKISU = 'SukiSU-Nova'
 PUBLIC_SELECTIONS = {value: value.replace('SukiSU', PUBLIC_SUKISU)
                      for value in (MANAGERS + tuple(COMBINED_GROUPS))}
-MANAGER_SELECTIONS = tuple(PUBLIC_SELECTIONS.values())
+# The six menu positions are also the user-facing numbers for joint builds.
+MANAGER_SELECTIONS = tuple(PUBLIC_SELECTIONS[name] for name in MANAGERS)
+MANAGER_COMBO_INPUT = {
+    'description': '管理器联合编译（如 2+4+6，留空用上方单选）' + '、'.join(
+        f'{number} {name}' for number, name in enumerate(MANAGER_SELECTIONS, 1)),
+    'type': 'string', 'required': False, 'default': '',
+}
 SUKISU_ULTRA_PACKAGE = 'com.sukisu.ultra'
 SUKISU_NOVA_PACKAGE = 'com.sukisu.nova'
 _SUKISU_FILENAMES = {SUKISU_ULTRA_PACKAGE: 'SukiSU', SUKISU_NOVA_PACKAGE: 'SukiSU_Nova'}
@@ -99,8 +106,27 @@ def manager_source_package(variant: str, source: Path) -> str:
     return package
 
 
+def dispatch_selection(menu: str, combo: str = '') -> str:
+    """Keep a blank override compatible with existing dispatches."""
+    if not isinstance(combo, str) or len(combo) > 64:
+        raise ValueError('管理器联合编译需要输入 1 到 6 的编号，例如 2+4+6')
+    combo = combo.strip(' \t').replace('＋', '+')
+    if not combo:
+        return menu
+    numbers = [item.strip(' \t') for item in combo.split('+')]
+    if any(not re.fullmatch('[1-6]', number) for number in numbers):
+        raise ValueError('管理器联合编译仅支持 1 到 6 的编号，用 + 连接，例如 2+4+6')
+    if len(set(numbers)) != len(numbers):
+        raise ValueError('联合编译的管理器编号不能重复')
+    return '+'.join(numbers)
+
+
 def selected_managers(selection: str) -> tuple[str, ...]:
     """Expand the menu once; every build still receives exactly one manager."""
+    if isinstance(selection, str) and selection[:1].isdigit():
+        if dispatch_selection('', selection) != selection:
+            raise ValueError('Invalid numbered manager selection')
+        return tuple(MANAGERS[int(number) - 1] for number in selection.split('+'))
     selection = internal_manager_selection(selection)
     if isinstance(selection, str) and selection in COMBINED_GROUPS:
         return COMBINED_GROUPS[selection]

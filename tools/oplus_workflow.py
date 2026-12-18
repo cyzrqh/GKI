@@ -7,7 +7,7 @@ from pathlib import Path
 from manager_lkm_jobs import (source_cache_restore, source_backup_restore, source_backup_recache,
                               source_cache_verify)
 from workflow_jobs import release_publish_steps
-from manager_variants import MANAGER_SELECTIONS
+from manager_variants import MANAGER_COMBO_INPUT, MANAGER_SELECTIONS
 from oplus_catalog import ALL_TARGETS
 from oplus_cctv import load_profiles, target_choices, AK3_REPOSITORY, AK3_REF
 
@@ -17,6 +17,7 @@ KPM_IF = 'inputs.use_kpm'
 INPUTS = {
     'kernelsu_variant': {'description': 'KernelSU 变体', 'required': True, 'type': 'choice',
                         'options': list(MANAGER_SELECTIONS), 'default': 'SukiSU-Nova'},
+    'manager_combo': dict(MANAGER_COMBO_INPUT),
     'kernelsu_branch': {'description': '版本', 'required': True, 'type': 'choice',
                        'options': ['正式版', '最新版'], 'default': '最新版'},
     'build_target': {'description': '编译目标（可单独编译一个平台和内核）', 'required': True,
@@ -61,14 +62,16 @@ from oplus_catalog import strict_json
 from oplus_recipe import native_inputs
 profile = profile_identity(strict_json(os.environ['OPLUS_PROFILE'].encode()))
 inputs = strict_json(os.environ['OPLUS_INPUTS'].encode())
-from manager_variants import COMBINED_GROUPS, internal_manager_selection
-selection = internal_manager_selection(inputs.get('kernelsu_variant'))
-inputs['kernelsu_variant'] = selection
-if isinstance(selection, str) and selection in COMBINED_GROUPS:
+from manager_variants import dispatch_selection, selected_managers
+selection = dispatch_selection(inputs.get('kernelsu_variant'), inputs.pop('manager_combo', ''))
+requested = selected_managers(selection)
+if len(requested) > 1:
     variant = os.environ.get('KSU_VARIANT')
-    if os.environ.get('GKI_COMBINED_WORKER') != 'true' or variant not in COMBINED_GROUPS[selection]:
+    if os.environ.get('GKI_COMBINED_WORKER') != 'true' or variant not in requested:
         raise SystemExit('Unexpected combined OPlus manager selection')
-    inputs['kernelsu_variant'] = variant
+else:
+    variant = requested[0]
+inputs['kernelsu_variant'] = variant
 native_inputs(inputs, profile)
 directory = pathlib.Path(os.environ['RUNNER_TEMP'])
 for name, value in [('oplus-profile.json',profile), ('oplus-inputs.json',inputs)]:

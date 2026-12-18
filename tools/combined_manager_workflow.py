@@ -3,7 +3,8 @@ from __future__ import annotations
 import copy
 import json
 import re
-from manager_variants import COMBINED_GROUPS, MANAGERS, public_manager_selection
+from manager_matrix_layout import KERNEL_BATCHES, MATRIX_LIMIT
+from manager_variants import MANAGERS
 from workflow_jobs import release_publish_steps, release_tag_concurrency
 
 
@@ -15,9 +16,7 @@ def expression(value):
     return '${{ ' + value + ' }}'
 
 
-COMBINED = '(' + ' || '.join("inputs.kernelsu_variant == '" + selection + "'"
-                             for selection in dict.fromkeys(
-                                 (*COMBINED_GROUPS, *(public_manager_selection(value) for value in COMBINED_GROUPS)))) + ')'
+COMBINED = "needs.select-managers.outputs.combined == 'true'"
 VARIANTS = {'variant': expression('fromJSON(needs.select-managers.outputs.active_managers)')}
 SELECTION_READY = "needs.select-managers.result == 'success' && needs.select-managers.outputs.active_count != '0'"
 
@@ -59,9 +58,11 @@ def selected_manager_job(original_prepare, *, oplus):
     original_sources = next(step for step in original_prepare['steps'] if step.get('id') == 'sources')
     environment = {key: value for key, value in original_sources['env'].items() if key != 'KSU_VARIANT'}
     environment['MANAGER_SELECTION'] = '${{ inputs.kernelsu_variant }}'
+    environment['MANAGER_COMBO'] = '${{ inputs.manager_combo }}'
     if not oplus:
+        # The FinaSU kernel requires SUSFS. APK-only builds have no kernel to check.
         environment['ENABLE_SUSFS'] = expression(
-            "inputs.operation == '仅编译管理器安装包' && 'false' || inputs.enable_susfs")
+            "inputs.operation == '仅编译管理器安装包' || inputs.enable_susfs")
     checkout = next(step for step in original_prepare['steps']
                     if step.get('uses') == 'actions/checkout@v6' and 'repository' not in step.get('with', {}))
     return {
@@ -69,12 +70,12 @@ def selected_manager_job(original_prepare, *, oplus):
         'runs-on': 'ubuntu-24.04', 'timeout-minutes': 10,
         'permissions': {'contents': 'read'},
         'outputs': {key: expression('steps.selection.outputs.' + key)
-                    for key in ('active_managers', 'active_count', 'resolution')},
+                    for key in ('selection', 'combined', 'active_managers', 'active_count', 'resolution')},
         'steps': [copy.deepcopy(checkout), {
             'name': '固定官方版本并筛选参与构建的管理器', 'id': 'selection',
             'env': environment,
             'run': 'python3 tools/resolve_manager_selection.py --selection "$MANAGER_SELECTION" --tier "$KSU_TIER" \\\n'
-                   '  --custom-ref "$CUSTOM_REF" --susfs "$ENABLE_SUSFS"',
+                   '  --manager-combo="$MANAGER_COMBO" --custom-ref "$CUSTOM_REF" --susfs "$ENABLE_SUSFS"',
         }],
     }
 
@@ -91,6 +92,8 @@ def add_combined(workflow, *, oplus):
     from manager_apk_worker import NATIVE_LAYOUT, route_native_jobs, use_native_cache
 
     root = copy.deepcopy(workflow)
+    root['run-name'] = root['run-name'].replace('inputs.kernelsu_variant',
+                                                '(inputs.manager_combo || inputs.kernelsu_variant)')
     kernel_id = 'build-oplus-kernel' if oplus else 'build-kernel'
     publish_id = 'verify-oplus-assets' if oplus else 'publish-release'
     jobs = root['jobs']
@@ -104,7 +107,7 @@ def add_combined(workflow, *, oplus):
     for name in ('prepare-matrix', 'build-sukisu-lkm', 'build-sukisu-manager', kernel_id):
         jobs[name] = scoped(jobs[name])
         jobs[name].setdefault('env', {})['KSU_VARIANT'] = expression('matrix.variant')
-        jobs[name]['env']['GKI_COMBINED_WORKER'] = expression(COMBINED + " && 'true' || 'false'")
+        jobs[name]['env']['GKI_COMBINED_WORKER'] = expression('needs.select-managers.outputs.combined')
 
     prepare = jobs['prepare-matrix']
     require_selection(prepare)
@@ -113,14 +116,14 @@ def add_combined(workflow, *, oplus):
     prepare['strategy'] = {'fail-fast': False, 'matrix': copy.deepcopy(VARIANTS)}
     prepare['outputs'] = outputs_by_manager(original_prepare['outputs'])
     prepare['outputs'].update({key: expression('steps.selected-layout.outputs.' + key)
-        for key in ('kernel_primary', 'kernel_overflow', 'overflow_count', 'ddk_build_matrix')})
+        for key in (*KERNEL_BATCHES, 'ddk_build_matrix')})
     sources = next(step for step in prepare['steps'] if step.get('id') == 'sources')
     sources['env']['MANAGER_RESOLUTION'] = '${{ needs.select-managers.outputs.resolution }}'
     sources['run'] = 'python3 tools/resolve_manager_selection.py --source-for "$KSU_VARIANT"'
     prepare['steps'].append({'name': '只展开所选管理器的构建目标', 'id': 'selected-layout',
         'env': {'KERNEL_MATRIX': '${{ steps.matrix.outputs.matrix }}',
                 'DDK_MATRIX': '${{ steps.lkm-matrix.outputs.matrix }}',
-                'MANAGER_SELECTION': '${{ inputs.kernelsu_variant }}',
+                'MANAGER_SELECTION': '${{ needs.select-managers.outputs.selection }}',
                 'MANAGER_RESOLUTION': '${{ needs.select-managers.outputs.resolution }}'},
         'run': 'python3 tools/manager_matrix_layout.py'})
     ready = "always() && !cancelled() && needs.prepare-matrix.result == 'success'"
@@ -141,6 +144,7 @@ def add_combined(workflow, *, oplus):
                   for variant in MANAGERS})
 
     kernel = jobs[kernel_id]
+    require_selection(kernel)
     kernel_gate = ready + " && needs.build-sukisu-manager.result == 'success'"
     if not oplus:
         kernel_gate += " && inputs.operation == '编译内核'"
@@ -157,21 +161,27 @@ def add_combined(workflow, *, oplus):
             raise ValueError('Review the OPlus profile validation before routing managers')
         profile['run'] = profile['run'].replace(before, after, 1)
     kernel['steps'] = SharedSteps(kernel['steps'])
-    overflow_id = kernel_id + '-overflow'
-    overflow = copy.deepcopy(kernel)
-    overflow['name'] = '扩展内核批次（仅联合全量超过 256 个目标时执行）'
-    overflow['if'] += " && needs.prepare-matrix.outputs.overflow_count != '0'"
-    overflow['strategy']['matrix'] = '${{ fromJSON(needs.prepare-matrix.outputs.kernel_overflow) }}'
-    overflow['steps'] = kernel['steps']
-    jobs[overflow_id] = overflow
-
-    kernel_success = ("needs." + kernel_id + ".result == 'success' && ((needs.prepare-matrix.outputs.overflow_count == '0'"
-                      " && needs." + overflow_id + ".result == 'skipped') || (needs.prepare-matrix.outputs.overflow_count != '0'"
-                      " && needs." + overflow_id + ".result == 'success'))")
+    kernel_jobs = [kernel_id]
+    kernel_success = "needs." + kernel_id + ".result == 'success'"
+    for index, matrix_name in enumerate(KERNEL_BATCHES[1:], 1):
+        suffix = matrix_name.removeprefix('kernel_')
+        job_id = kernel_id + '-' + suffix
+        count = suffix + '_count'
+        prepare['outputs'][count] = expression('steps.selected-layout.outputs.' + count)
+        output = 'needs.prepare-matrix.outputs.' + count
+        batch = copy.deepcopy(kernel)
+        batch['name'] = f'扩展内核批次 {index + 1}（超过 {MATRIX_LIMIT * index} 个目标时执行）'
+        batch['if'] += f" && {output} != '0'"
+        batch['strategy']['matrix'] = expression('fromJSON(needs.prepare-matrix.outputs.' + matrix_name + ')')
+        batch['steps'] = kernel['steps']
+        jobs[job_id] = batch
+        kernel_jobs.append(job_id)
+        kernel_success += (f" && (({output} == '0' && needs.{job_id}.result == 'skipped')"
+                           f" || ({output} != '0' && needs.{job_id}.result == 'success'))")
     if not oplus:
         kernel_success = "inputs.operation == '仅编译管理器安装包' || (" + kernel_success + ')'
     release_environment = {
-        'MANAGER_SELECTION': '${{ inputs.kernelsu_variant }}',
+        'MANAGER_SELECTION': '${{ needs.select-managers.outputs.selection }}',
         'MANAGER_RESOLUTION': '${{ needs.select-managers.outputs.resolution }}',
         'RELEASE_PLATFORM': 'oplus' if oplus else 'gki',
         'OPERATION': '编译内核' if oplus else '${{ inputs.operation }}',
@@ -195,7 +205,7 @@ def add_combined(workflow, *, oplus):
             "needs.prepare-matrix.outputs[format('{0}_matrix', " + first + ')]')
     jobs[publish_id] = {
         'name': '核验与发行',
-        'needs': ['select-managers', 'prepare-matrix', 'build-sukisu-manager', kernel_id, overflow_id],
+        'needs': ['select-managers', 'prepare-matrix', 'build-sukisu-manager', *kernel_jobs],
         'if': ready + ' && ' + SELECTION_READY + " && needs.build-sukisu-manager.result == 'success' && (" + kernel_success + ')',
         'runs-on': 'ubuntu-24.04', 'timeout-minutes': 45,
         'permissions': {'contents': 'write', 'actions': 'write'},

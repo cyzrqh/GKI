@@ -7,6 +7,10 @@ import os
 
 from manager_variants import selected_managers
 
+MATRIX_LIMIT = 256
+# Six managers across the full GKI catalog (including LTS) need three batches.
+KERNEL_BATCHES = ('kernel_primary', 'kernel_overflow', 'kernel_extra')
+
 
 def expand(matrix: dict, selection: str, resolution: dict | None = None) -> list[dict]:
     if resolution is None:
@@ -25,16 +29,19 @@ def expand(matrix: dict, selection: str, resolution: dict | None = None) -> list
 def layout(kernel: dict, ddk: dict, selection: str, resolution: dict | None = None) -> dict:
     targets = expand(kernel, selection, resolution)
     modules = expand(ddk, selection, resolution)
-    if not modules or len(modules) > 256 or len(targets) > 512:
+    if (not modules or len(modules) > MATRIX_LIMIT or len(kernel['include']) > MATRIX_LIMIT
+            or len(targets) > MATRIX_LIMIT * len(KERNEL_BATCHES)):
         raise ValueError('Selected build matrix exceeds the reviewed job limits')
     # Empty fallback matrices are never executed: their job-level gates run
     # before matrix evaluation. They still must be syntactically valid.
-    return {
-        'kernel_primary': {'include': targets[:256] or [{}]},
-        'kernel_overflow': {'include': targets[256:] or [{}]},
-        'overflow_count': str(max(0, len(targets) - 256)),
-        'ddk_build_matrix': {'include': modules},
-    }
+    result = {'ddk_build_matrix': {'include': modules}}
+    for index, name in enumerate(KERNEL_BATCHES):
+        start = index * MATRIX_LIMIT
+        batch = targets[start:start + MATRIX_LIMIT]
+        result[name] = {'include': batch or [{}]}
+        if index:
+            result[name.removeprefix('kernel_') + '_count'] = str(len(batch))
+    return result
 
 
 def native_work(matrix: dict, routing: str, adopted: set[str]) -> dict:

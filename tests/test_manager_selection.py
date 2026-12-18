@@ -51,6 +51,41 @@ def resolve_latest(group=COMBINED_SELECTION, same=(), unreleased=(), *, calls=No
 
 
 class ManagerSelectionTests(unittest.TestCase):
+    def test_joint_build_cli_outputs_only_requested_managers_and_freezes_each_once(self):
+        expected = ['BakaSU', 'KernelSU', 'FinaSU']
+        with patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': ''}), patch.object(selection, '_outputs') as output, \
+             patch.object(sources, 'official_selection', return_value=('c' * 40, 'main')) as lookup, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, selection.main(['--selection', 'SukiSU-Nova', '--manager-combo', ' 2＋4 + 6 ',
+                                                '--tier', '最新版', '--susfs', 'true']))
+        values = output.call_args.args[0]
+        self.assertEqual(('2+4+6', 'true', '3'), (values['selection'], values['combined'], values['active_count']))
+        self.assertEqual(expected, json.loads(values['active_managers']))
+        self.assertEqual(tuple(expected), selection.active_managers('2+4+6', values['resolution']))
+        self.assertEqual([(sources.REPOSITORIES[name], LATEST, '') for name in expected],
+                         [call.args for call in lookup.call_args_list])
+        with self.assertRaises(ValueError):
+            selection.active_managers('1+4+6', values['resolution'])
+
+    def test_numbered_joint_build_keeps_requested_latest_even_when_tagged(self):
+        calls = []
+        receipt = resolve_latest('5+4', same=('KowSU', 'KernelSU'), calls=calls)
+        self.assertEqual(['KowSU', 'KernelSU'], receipt['active_managers'])
+        self.assertEqual([('KowSU', LATEST), ('KernelSU', LATEST)], calls)
+        legacy = resolve_latest(same=('BakaSU',))
+        with self.assertRaises(ValueError):
+            selection.validate_receipt({**legacy, 'selection': '1+2+3'})
+
+    def test_numbered_nova_outage_does_not_change_joint_output_naming(self):
+        with patch.object(selection, 'resolve_sources', side_effect=[
+                SukiSUUnavailable('unavailable'), source('KernelSU-Next', '最新版')]), \
+             patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': ''}), patch.object(selection, '_outputs') as output, \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(0, selection.main(['--selection', 'BakaSU', '--manager-combo', '1+3', '--tier', '最新版']))
+        values = output.call_args.args[0]
+        self.assertEqual('true', values['combined'])
+        self.assertEqual(('KernelSU-Next',), selection.active_managers('1+3', values['resolution']))
+
     def test_nova_outage_skips_only_nova_even_when_comparing_against_stable(self):
         group = public_manager_selection(COMBINED_SELECTION)
         for tier, failed in (('最新版', LATEST), ('最新版', STABLE), ('正式版', STABLE)):

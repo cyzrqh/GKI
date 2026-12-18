@@ -15,6 +15,7 @@ from manager_lkm_jobs import (KMIS, SOURCE_BUNDLE_PATH, load_ddk_matrix, lkm_art
                               manager_lkm_job, source_cache_restore, source_backup_restore, source_backup_recache,
                               source_cache_verify)
 from additional_manager_jobs import LOCAL_IF, ALL_IF, extend_manager_job
+from manager_variants import MANAGER_COMBO_INPUT
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path('.github/workflows/kernel-full-feature-matrix.yml')
@@ -99,16 +100,19 @@ def feature_inputs(source):
     selection = {
         'operation': {'description': '操作', 'required': True, 'type': 'choice',
                       'options': ['编译内核', '仅编译管理器安装包'], 'default': '编译内核'},
-        'kernel_versions': {'description': '内核系列（all 或逗号分隔：5.10,5.15,6.1,6.6,6.12）',
+        'kernel_versions': {'description': '内核系列（all 或 5.10,5.15,6.1,6.6,6.12。包含 LTS 请填 all,lts 或 6.1,6.6,lts）',
                             'required': True, 'type': 'string', 'default': 'all'},
         'targets': {'description': '指定版本（同版本仅最新月份；留空全量；例 6.1.145，逗号分隔）',
                     'required': False, 'type': 'string', 'default': ''},
-        'include_lts': {'description': '包含 LTS（默认关闭）', 'required': False, 'type': 'boolean', 'default': False},
         'artifact_mode': {'description': '产物模式', 'required': True, 'type': 'choice',
                           'options': ['仅 AK3', 'AK3 + boot 镜像'], 'default': '仅 AK3'},
         'max_parallel': {'description': '同时构建数量（1–40，Pro 账号共享上限）', 'required': True, 'type': 'number', 'default': 40},
     }
-    result = {**selection, **fields}
+    result = dict(selection)
+    for name, field in fields.items():
+        result[name] = field
+        if name == 'kernelsu_variant':
+            result['manager_combo'] = dict(MANAGER_COMBO_INPUT)
     if len(result) > 25:
         raise ValueError(f'Too many workflow_dispatch inputs: {len(result)} (maximum 25)')
     return result
@@ -760,7 +764,7 @@ python3 tools/package_release_kernel.py --metadata release-ready/kernel.json \\
              'run': 'for script in tools/build_sukisu_manager.sh tools/build_bakasu_manager.sh; do bash -n "$script" || exit 1; done'},
             {'name': '检查并生成矩阵', 'id': 'matrix', 'shell': 'bash', 'if': BUILD_IF,
              'env': {'KERNEL_VERSIONS': '${{ inputs.kernel_versions }}', 'TARGETS': '${{ inputs.targets }}',
-                     'INCLUDE_LTS': '${{ inputs.include_lts }}', 'MAX_PARALLEL': '${{ inputs.max_parallel }}'},
+                     'MAX_PARALLEL': '${{ inputs.max_parallel }}'},
              'run': '''set -euo pipefail
 python3 - <<'PY'
 import os
@@ -773,7 +777,7 @@ with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
     summary.write(f'- 同时构建上限：{int(value)}（实际调度取决于 GitHub 账号额度与可用机器）\\n')
 PY
 python3 tools/matrix.py --kernel-versions "$KERNEL_VERSIONS" --targets "$TARGETS" \\
-  --include-lts "$INCLUDE_LTS" --github-output --summary
+  --github-output --summary
 '''},
             {'name': '校验旧版内核 SUSFS 映射兼容性',
              'if': BUILD_IF + ' && inputs.enable_susfs',

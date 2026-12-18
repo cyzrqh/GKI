@@ -297,6 +297,12 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(0, matrix.main(["--root", str(self.root), "--github-output", str(output), *arguments]))
         return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
+    def test_lts_suffix_preserves_legacy_cli_outputs_for_all_and_selected_families(self):
+        for versions in ('all', '6.1,6.6'):
+            with self.subTest(versions=versions):
+                self.assertEqual(self.cli_outputs('--kernel-versions', versions, '--include-lts', 'true'),
+                                 self.cli_outputs('--kernel-versions', versions + ',lts'))
+
     def test_full_catalog_output_compares_actual_rows_for_all_explicit_families_and_targets(self):
         complete = self.cli_outputs()
         self.assertEqual("true", complete["full_catalog"])

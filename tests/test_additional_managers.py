@@ -193,7 +193,7 @@ class CombinedWorkflowTests(unittest.TestCase):
             self.assertIsNone(worker)
             self.assertEqual({'workflow_dispatch'}, set(document['on']))
             kernel = 'build-oplus-kernel' if oplus else 'build-kernel'
-            self.assertEqual(8, len(document['jobs']))
+            self.assertEqual(9, len(document['jobs']))
             self.assertIn('select-managers', document['jobs'])
             self.assertNotIn('build-checksums', document['jobs'])
             self.assertFalse(any('combo-' in key for key in document['jobs']))
@@ -201,6 +201,7 @@ class CombinedWorkflowTests(unittest.TestCase):
                 self.assertIn(variant + '_ksu_ref', document['jobs']['prepare-matrix']['outputs'])
                 self.assertIn(variant + '_apk_filename', document['jobs']['build-sukisu-manager']['outputs'])
             self.assertIs(document['jobs'][kernel]['steps'], document['jobs'][kernel + '-overflow']['steps'])
+            self.assertIs(document['jobs'][kernel]['steps'], document['jobs'][kernel + '-extra']['steps'])
             publisher = document['jobs']['verify-oplus-assets' if oplus else 'publish-release']
             self.assertIn(kernel, publisher['needs'])
             self.assertIn(kernel + '-overflow', publisher['needs'])
@@ -211,7 +212,7 @@ class CombinedWorkflowTests(unittest.TestCase):
             self.assertEqual('{*.apk,*-AnyKernel3.zip,*-boot*.img}', download['with']['pattern'])
             self.assertNotIn('matrix.variant', json.dumps(publisher))
             if not oplus:
-                for key in (kernel, kernel + '-overflow'):
+                for key in (kernel, kernel + '-overflow', kernel + '-extra'):
                     self.assertEqual("${{ fromJSON(format('{0}', inputs.max_parallel)) }}",
                                      document['jobs'][key]['strategy']['max-parallel'])
 

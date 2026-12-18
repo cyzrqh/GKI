@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 
-from manager_variants import selected_managers, public_manager_selection
+from manager_variants import dispatch_selection, selected_managers, public_manager_selection
 from resolve_build_sources import (NoStableRelease, REPOSITORIES, SHA, TIERS, TIER_ALIASES,
                                    SourceResolutionError, resolve_sources, validate_ref)
 from sukisu_official_source import SukiSUUnavailable
@@ -75,6 +75,8 @@ def validate_receipt(document, selection=None):
         if tier == 'Stable(标准)':
             if row not in ({'variant': name, 'reason': SKIP_REASON}, {'variant': name, 'reason': LEGACY_SKIP_REASON}):
                 raise ValueError('Unexpected skipped-manager identity or reason')
+        elif document['selection'][0].isdigit():
+            raise ValueError('Explicitly selected latest managers cannot be omitted as duplicates')
         else:
             if (not isinstance(row, dict)
                     or set(row) != {'variant', 'reason', 'latest_source', 'stable_source'}
@@ -108,7 +110,9 @@ def resolve_selection(selection, tier, custom_ref='', susfs=False):
         stable = None
         try:
             source = resolve_sources(ROOT, variant, tier, custom_ref, susfs, **lookup)
-            if len(requested) > 1 and channel == 'Latest(最新)':
+            # Numbered requests explicitly ask for each manager, even if a
+            # latest commit also has a stable tag. Presets retain deduplication.
+            if len(requested) > 1 and channel == 'Latest(最新)' and not selection[0].isdigit():
                 # An unpublished stable release leaves latest eligible.
                 with suppress(NoStableRelease):
                     stable = resolve_sources(ROOT, variant, 'Stable(标准)', '', susfs, **lookup)
@@ -168,6 +172,7 @@ def selection_summary(receipt):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--selection')
+    parser.add_argument('--manager-combo', default='')
     parser.add_argument('--tier')
     parser.add_argument('--custom-ref', default='')
     parser.add_argument('--susfs', choices=('true', 'false'), default='false')
@@ -182,11 +187,13 @@ def main(argv=None):
             _outputs(source)
             print('Fixed official source: ' + public_manager_selection(args.source_for) + '@' + source['ksu_ref'])
         else:
-            receipt = resolve_selection(args.selection, args.tier, args.custom_ref, args.susfs == 'true')
+            selection = dispatch_selection(args.selection, args.manager_combo)
+            receipt = resolve_selection(selection, args.tier, args.custom_ref, args.susfs == 'true')
             if _nova_unavailable(receipt):
                 print(f'::warning::SukiSU-Nova {NOVA_UNAVAILABLE_REASON}，本次跳过该管理器。', file=sys.stderr)
             encoded = json.dumps(receipt, ensure_ascii=False, separators=(',', ':'))
-            _outputs({'active_managers': json.dumps(receipt['active_managers'], separators=(',', ':')),
+            _outputs({'selection': selection, 'combined': str(len(selected_managers(selection)) > 1).lower(),
+                      'active_managers': json.dumps(receipt['active_managers'], separators=(',', ':')),
                       'active_count': str(len(receipt['active_managers'])), 'resolution': encoded})
             summary = selection_summary(receipt)
             if os.environ.get('GITHUB_STEP_SUMMARY'):

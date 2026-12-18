@@ -13,17 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from combined_manager_workflow import add_combined
 from generate_workflow import create_workflow
-from manager_variants import COMBINED_GROUPS, MANAGERS
+from manager_variants import COMBINED_GROUPS, MANAGERS, selected_managers
 from oplus_workflow import create_workflow as create_oplus_workflow
 
 
-def gate_allows(condition, *, results, overflow_count='0', operation='编译内核', cancelled=False, active_count='3'):
+def gate_allows(condition, *, results, overflow_count='0', extra_count='0', operation='编译内核',
+                cancelled=False, active_count='3'):
     """Evaluate only the status/input expressions used by the publication job."""
     condition = re.sub(r'needs\.([A-Za-z0-9-]+)\.result',
                        lambda match: repr(results[match[1]]), condition)
     for before, after in (
             ('needs.select-managers.outputs.active_count', repr(active_count)),
             ('needs.prepare-matrix.outputs.overflow_count', repr(overflow_count)),
+            ('needs.prepare-matrix.outputs.extra_count', repr(extra_count)),
             ('inputs.operation', repr(operation)),
             ('github.event_name', repr('workflow_dispatch')),
             ('always()', 'True'), ('cancelled()', repr(cancelled))):
@@ -47,7 +49,9 @@ def strings_in(value):
 def selection_value(expression, selection, active=None):
     expression = expression.removeprefix('${{').removesuffix('}}').strip()
     expression = expression.replace('inputs.kernelsu_variant', repr(selection))
-    active = list(COMBINED_GROUPS.get(selection, (selection,))) if active is None else active
+    requested = selected_managers(selection)
+    active = list(requested) if active is None else active
+    expression = expression.replace('needs.select-managers.outputs.combined', repr(str(len(requested) > 1).lower()))
     expression = expression.replace('needs.select-managers.outputs.active_managers', repr(json.dumps(active)))
     expression = expression.replace('&&', ' and ').replace('||', ' or ')
     return eval(expression, {'__builtins__': {}, 'fromJSON': json.loads,
@@ -70,7 +74,7 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
     def test_gki_filename_package_uses_the_prepared_manager_of_each_matrix_row(self):
         workflow = next(workflow for oplus, workflow in self.workflows if not oplus)
         expected = "${{ needs.prepare-matrix.outputs[format('{0}_manager_package', matrix.variant)] }}"
-        for job_id in ('build-kernel', 'build-kernel-overflow'):
+        for job_id in ('build-kernel', 'build-kernel-overflow', 'build-kernel-extra'):
             with self.subTest(job=job_id):
                 self.assertEqual(expected, workflow['jobs'][job_id]['env']['KSU_PACKAGE_NAME'])
 
@@ -137,30 +141,28 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
         for oplus, _, publisher in self.publishers():
             kernel = 'build-oplus-kernel' if oplus else 'build-kernel'
             overflow = kernel + '-overflow'
-            self.assertEqual({'select-managers', 'prepare-matrix', 'build-sukisu-manager', kernel, overflow},
+            extra = kernel + '-extra'
+            self.assertEqual({'select-managers', 'prepare-matrix', 'build-sukisu-manager', kernel, overflow, extra},
                              set(publisher['needs']))
-            ready = {name: 'success' for name in publisher['needs']}
-            self.assertTrue(gate_allows(publisher['if'], results=ready, overflow_count='1'))
-            for name in ready:
-                for result in ('failure', 'cancelled', 'skipped'):
-                    with self.subTest(oplus=oplus, job=name, result=result):
-                        self.assertFalse(gate_allows(publisher['if'],
-                            results={**ready, name: result}, overflow_count='1'))
-            self.assertFalse(gate_allows(publisher['if'], results=ready,
-                                        overflow_count='1', cancelled=True))
-            self.assertFalse(gate_allows(publisher['if'], results=ready,
-                                        overflow_count='1', active_count='0'))
-            # An absent overflow batch is the only expected skipped kernel job.
-            self.assertTrue(gate_allows(publisher['if'],
-                                       results={**ready, overflow: 'skipped'}, overflow_count='0'))
-            for result in ('failure', 'cancelled'):
-                self.assertFalse(gate_allows(publisher['if'],
-                    results={**ready, overflow: result}, overflow_count='0'))
+            for second, third in [('0', '0'), ('1', '0'), ('256', '118')]:
+                counts = {'overflow_count': second, 'extra_count': third}
+                ready = {name: 'success' for name in publisher['needs']}
+                if second == '0':
+                    ready[overflow] = 'skipped'
+                if third == '0':
+                    ready[extra] = 'skipped'
+                self.assertTrue(gate_allows(publisher['if'], results=ready, **counts))
+                for name, expected in ready.items():
+                    for result in {'success', 'failure', 'cancelled', 'skipped'} - {expected}:
+                        with self.subTest(oplus=oplus, job=name, result=result, **counts):
+                            self.assertFalse(gate_allows(publisher['if'], results={**ready, name: result}, **counts))
+                self.assertFalse(gate_allows(publisher['if'], results=ready, cancelled=True, **counts))
+                self.assertFalse(gate_allows(publisher['if'], results=ready, active_count='0', **counts))
 
     def test_gki_apk_only_verifies_selected_managers_without_requiring_kernel_jobs(self):
         _, _, publisher = next(self.publishers())
         results = {'select-managers': 'success', 'prepare-matrix': 'success', 'build-sukisu-manager': 'success',
-                   'build-kernel': 'skipped', 'build-kernel-overflow': 'skipped'}
+                   'build-kernel': 'skipped', 'build-kernel-overflow': 'skipped', 'build-kernel-extra': 'skipped'}
         self.assertTrue(gate_allows(publisher['if'], results=results, operation='仅编译管理器安装包'))
         for dependency in ('select-managers', 'prepare-matrix', 'build-sukisu-manager'):
             self.assertFalse(gate_allows(publisher['if'], results={**results, dependency: 'failure'},
@@ -168,14 +170,20 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
 
     def test_prepare_and_manager_matrices_schedule_exactly_the_selected_group(self):
         for oplus, workflow, _ in self.publishers():
-            for selection in (*MANAGERS, *COMBINED_GROUPS):
-                expected = list(COMBINED_GROUPS.get(selection, (selection,)))
+            fields = workflow['on']['workflow_dispatch']['inputs']
+            self.assertEqual(list(fields).index('kernelsu_variant') + 1, list(fields).index('manager_combo'))
+            self.assertEqual(6, len(fields['kernelsu_variant']['options']))
+            self.assertIn('管理器联合编译', fields['manager_combo']['description'])
+            self.assertEqual('', fields['manager_combo']['default'])
+            self.assertIn('inputs.manager_combo || inputs.kernelsu_variant', workflow['run-name'])
+            for selection in (*MANAGERS, '2+4+6', '6+1', '4', '1+2+3+4+5+6'):
+                expected = list(selected_managers(selection))
                 for name in ('prepare-matrix', 'build-sukisu-manager'):
                     with self.subTest(oplus=oplus, selection=selection, job=name):
                         job = workflow['jobs'][name]
                         self.assertEqual(expected,
                             selection_value(job['strategy']['matrix']['variant'], selection))
-                        self.assertEqual('true' if selection in COMBINED_GROUPS else 'false',
+                        self.assertEqual('true' if len(expected) > 1 else 'false',
                             selection_value(job['env']['GKI_COMBINED_WORKER'], selection))
 
     def test_unreleased_members_never_enter_prepare_or_apk_matrices(self):
@@ -204,7 +212,7 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
                             self.assertIn("needs.select-managers.outputs.active_count != '0'", job['if'])
                     results = {name: 'success' for name in publisher['needs']}
                     self.assertEqual(bool(selected), gate_allows(publisher['if'], results=results,
-                        overflow_count='1', active_count=str(len(selected))))
+                        overflow_count='256', extra_count='1', active_count=str(len(selected))))
 
     def test_selection_freezes_once_and_prepare_reuses_its_immutable_sources(self):
         for oplus, workflow, _ in self.publishers():
@@ -214,9 +222,11 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
             step = next(step for step in selector['steps'] if step.get('id') == 'selection')
             self.assertIn('tools/resolve_manager_selection.py --selection', step['run'])
             self.assertEqual('${{ inputs.kernelsu_variant }}', step['env']['MANAGER_SELECTION'])
+            self.assertEqual('${{ inputs.manager_combo }}', step['env']['MANAGER_COMBO'])
+            self.assertIn('--manager-combo="$MANAGER_COMBO"', step['run'])
             self.assertEqual('' if oplus else '${{ vars.KSU_CUSTOM_REF }}', step['env']['CUSTOM_REF'])
             self.assertEqual('${{ inputs.enable_susfs }}' if oplus else
-                             "${{ inputs.operation == '仅编译管理器安装包' && 'false' || inputs.enable_susfs }}",
+                             "${{ inputs.operation == '仅编译管理器安装包' || inputs.enable_susfs }}",
                              step['env']['ENABLE_SUSFS'])
             prepare = workflow['jobs']['prepare-matrix']
             source = next(step for step in prepare['steps'] if step.get('id') == 'sources')
@@ -224,6 +234,7 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual('${{ needs.select-managers.outputs.resolution }}', source['env']['MANAGER_RESOLUTION'])
             layout = next(step for step in prepare['steps'] if step.get('id') == 'selected-layout')
             self.assertEqual(source['env']['MANAGER_RESOLUTION'], layout['env']['MANAGER_RESOLUTION'])
+            self.assertEqual('${{ needs.select-managers.outputs.selection }}', layout['env']['MANAGER_SELECTION'])
             self.assertNotIn('tools/resolve_build_sources.py', source['run'])
 
     def test_one_raw_download_and_one_validation_receive_every_selected_producer_identity(self):
@@ -251,7 +262,7 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
                 self.assertNotIn('continue-on-error', verifier)
                 environment = {**publisher.get('env', {}), **verifier.get('env', {})}
                 # Passing the menu selection unchanged keeps single-manager builds compatible.
-                self.assertEqual('${{ inputs.kernelsu_variant }}', environment['MANAGER_SELECTION'])
+                self.assertEqual('${{ needs.select-managers.outputs.selection }}', environment['MANAGER_SELECTION'])
                 self.assertEqual('${{ needs.select-managers.outputs.resolution }}', environment['MANAGER_RESOLUTION'])
                 self.assertEqual('oplus' if oplus else 'gki', environment['RELEASE_PLATFORM'])
                 self.assertEqual('编译内核' if oplus else '${{ inputs.operation }}', environment['OPERATION'])
@@ -297,8 +308,8 @@ class CombinedReleaseWorkflowTests(unittest.TestCase):
         self.assertIsNotNone(match, 'OPlus must select one prepared manager matrix output')
         self.assertEqual('{0}_matrix', match['template'])
         declared = {key.lower() for key in workflow['jobs']['prepare-matrix']['outputs']}
-        for selection in (*MANAGERS, *COMBINED_GROUPS):
-            requested = list(COMBINED_GROUPS.get(selection, (selection,)))
+        for selection in (*MANAGERS, '2+4+6', '6+1', '4'):
+            requested = list(selected_managers(selection))
             for active in (requested, requested[-1:]):
                 with self.subTest(selection=selection, active=active):
                     variant = selection_value(match['selector'], selection, active)

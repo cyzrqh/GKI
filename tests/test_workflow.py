@@ -1319,7 +1319,12 @@ class WorkflowTests(unittest.TestCase):
         text = generator.yaml.dump(self.workflow, Dumper=generator.Dumper, allow_unicode=True, sort_keys=False)
         parsed = generator.yaml.load(text, Loader=generator.Loader)
         self.assertEqual(parsed, self.workflow)
-        self.assertIs(parsed['on']['workflow_dispatch']['inputs']['include_lts']['default'], False)
+        fields = parsed['on']['workflow_dispatch']['inputs']
+        self.assertNotIn('include_lts', fields)
+        self.assertEqual('all', fields['kernel_versions']['default'])
+        self.assertIn('all,lts', fields['kernel_versions']['description'])
+        self.assertIs(fields['enable_susfs']['default'], True)
+        self.assertEqual(25, len(fields))
 
     def test_android16_kleaf_defconfig_uses_match_instead_of_minimized(self):
         import re

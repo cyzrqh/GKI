@@ -17,7 +17,7 @@ class KpmTransportWorkflowTests(unittest.TestCase):
         for oplus, base in workflows:
             workflow, _ = add_combined(base, oplus=oplus)
             kernel = 'build-oplus-kernel' if oplus else 'build-kernel'
-            for name in (kernel, kernel + '-overflow'):
+            for name in (kernel, kernel + '-overflow', kernel + '-extra'):
                 with self.subTest(platform='oplus' if oplus else 'gki', job=name):
                     job = workflow['jobs'][name]
                     preparations = [step for step in job['steps']

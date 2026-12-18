@@ -36,6 +36,20 @@ class ManagerMatrixLayoutTests(unittest.TestCase):
             for matrix in ('kernel_primary', 'ddk_build_matrix'):
                 self.assertEqual({variant}, {row['variant'] for row in result[matrix]['include']})
 
+    def test_six_managers_with_lts_use_three_batches_and_one_native_matrix(self):
+        rows = [{'kernel': index} for index in range(105)]
+        result = layout({'include': rows}, self.ddk, '1+2+3+4+5+6')
+        batches = [result[name]['include'] for name in ('kernel_primary', 'kernel_overflow', 'kernel_extra')]
+        self.assertEqual([256, 256, 118], [len(batch) for batch in batches])
+        self.assertEqual(('256', '118'), (result['overflow_count'], result['extra_count']))
+        self.assertEqual([(name, index) for name in MANAGERS for index in range(105)],
+                         [(row['variant'], row['kernel']) for batch in batches for row in batch])
+        self.assertEqual(48, len(result['ddk_build_matrix']['include']))
+        boundary = layout({'include': [{}] * 128}, self.ddk, '1+2+4+6')
+        self.assertEqual('0', boundary['extra_count'])
+        with self.assertRaises(ValueError):
+            layout({'include': [{}] * 129}, self.ddk, '1+2+3+4+5+6')
+
     def test_full_combined_matrix_preserves_every_target_once_within_github_limits(self):
         before = copy.deepcopy(self.kernel)
         for selection, variants in COMBINED_GROUPS.items():

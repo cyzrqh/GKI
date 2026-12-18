@@ -40,8 +40,8 @@ class OplusWorkflowTests(unittest.TestCase):
         self.assertEqual(self.document['name'], '欧加真全属性内核构建矩阵')
         self.assertEqual(list(self.document['on']), ['workflow_dispatch'])
         fields = self.document['on']['workflow_dispatch']['inputs']
-        self.assertEqual(set(fields), recipe.INPUTS | {'build_target'})
-        self.assertEqual(len(fields), 10)
+        self.assertEqual(set(fields), recipe.INPUTS | {'build_target', 'manager_combo'})
+        self.assertEqual(len(fields), 11)
         from manager_variants import MANAGER_SELECTIONS
         self.assertEqual(fields['kernelsu_variant']['options'], list(MANAGER_SELECTIONS))
         self.assertEqual(fields['kernelsu_variant']['default'], 'SukiSU-Nova')
@@ -286,6 +286,7 @@ class OplusWorkflowTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             exec(compile(heredoc(workflow.PROFILE_INPUTS), '<workflow frozen inputs>', 'exec'), {})
         self.assertEqual(json.loads(self.directory.joinpath('oplus-profile.json').read_text()), profile)
+        inputs.pop('manager_combo')
         self.assertEqual(json.loads(self.directory.joinpath('oplus-inputs.json').read_text()),
                          {**inputs, 'kernelsu_variant': 'SukiSU'})
         inputs['unreviewed_extra_flag'] = True
@@ -299,10 +300,11 @@ class OplusWorkflowTests(unittest.TestCase):
         profile['source_committed_at'] = '2026-10-27T00:00:00Z'
         defaults = {name: field['default'] for name, field in workflow.INPUTS.items()}
         body = compile(heredoc(workflow.PROFILE_INPUTS), '<workflow combined inputs>', 'exec')
-        for selection, variants in COMBINED_GROUPS.items():
-            inputs = {**defaults, 'kernelsu_variant': selection}
+        for selection, variants in [*COMBINED_GROUPS.items(), ('2＋4 + 6', ('BakaSU', 'KernelSU', 'FinaSU'))]:
+            inputs = {**defaults, 'kernelsu_variant' if selection in COMBINED_GROUPS else 'manager_combo': selection}
             environment = {'RUNNER_TEMP': str(self.directory), 'OPLUS_PROFILE': json.dumps(profile),
                            'OPLUS_INPUTS': json.dumps(inputs), 'GKI_COMBINED_WORKER': 'true'}
+            inputs.pop('manager_combo')
             for variant in variants:
                 with self.subTest(selection=selection, variant=variant), mock.patch.dict(
                         os.environ, {**environment, 'KSU_VARIANT': variant}):
@@ -324,7 +326,7 @@ class OplusWorkflowTests(unittest.TestCase):
         profile = copy.deepcopy(catalog.load_profiles()[0])
         profile['kernel_ref'] = profile.pop('verified_kernel_ref')
         profile['source_committed_at'] = '2026-10-27T00:00:00Z'
-        inputs = {name: field['default'] for name, field in workflow.INPUTS.items()}
+        inputs = {name: field['default'] for name, field in workflow.INPUTS.items() if name != 'manager_combo'}
         profile_path, inputs_path = self.directory / 'oplus-profile.json', self.directory / 'oplus-inputs.json'
         profile_path.write_text(json.dumps(profile))
         inputs_path.write_text(json.dumps(inputs))

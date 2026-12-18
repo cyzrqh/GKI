@@ -1,4 +1,5 @@
-"""Keep menu groups explicit while every build worker has one manager."""
+"""Numbered joint builds keep each worker bound to one manager."""
+from itertools import combinations
 import os
 from pathlib import Path
 import sys
@@ -11,7 +12,7 @@ import manager_variants as variants
 
 
 class ManagerSelectionTests(unittest.TestCase):
-    def test_both_reviewed_groups_expand_in_their_menu_order(self):
+    def test_existing_receipts_still_expand_in_their_original_order(self):
         expected = {
             'SukiSU + BakaSU + KernelSU-Next': ('SukiSU', 'BakaSU', 'KernelSU-Next'),
             'KowSU + KernelSU + FinaSU': ('KowSU', 'KernelSU', 'FinaSU'),
@@ -25,12 +26,29 @@ class ManagerSelectionTests(unittest.TestCase):
                 self.assertEqual(3, len(set(members)))
         self.assertEqual(set(variants.MANAGERS), {item for group in expected.values() for item in group})
 
-    def test_menu_retains_all_single_managers_and_appends_the_two_groups(self):
-        self.assertEqual(tuple(variants.public_manager_selection(value) for value in
-                               (*variants.MANAGERS, *variants.COMBINED_GROUPS)), variants.MANAGER_SELECTIONS)
-        self.assertEqual(8, len(set(variants.MANAGER_SELECTIONS)))
+    def test_menu_has_only_six_single_managers_in_numbered_order(self):
+        self.assertEqual(('SukiSU-Nova', 'BakaSU', 'KernelSU-Next', 'KernelSU', 'KowSU', 'FinaSU'),
+                         variants.MANAGER_SELECTIONS)
         for manager in variants.MANAGERS:
             self.assertEqual((manager,), variants.selected_managers(manager))
+
+    def test_numbered_builds_override_the_menu_for_every_nonempty_subset(self):
+        for count in range(1, 7):
+            for indices in combinations(range(6), count):
+                combo = '+'.join(str(index + 1) for index in indices)
+                with self.subTest(combo=combo):
+                    selection = variants.dispatch_selection('SukiSU-Nova', combo)
+                    self.assertEqual(tuple(variants.MANAGERS[index] for index in indices),
+                                     variants.selected_managers(selection))
+        self.assertEqual('BakaSU', variants.dispatch_selection('BakaSU', '  '))
+        self.assertEqual('6+1+3', variants.dispatch_selection('BakaSU', ' 6＋1 + 3 '))
+        self.assertEqual(('FinaSU', 'SukiSU', 'KernelSU-Next'), variants.selected_managers('6+1+3'))
+
+    def test_invalid_overrides_never_fall_back_to_a_different_build(self):
+        for combo in ('1+1', '2 + 2', '7', '0+1', '12', '2++3', '+2', '2+', '1,3', '2\n+3',
+                      '1+$(echo 2)', 'BakaSU', None, 1):
+            with self.subTest(combo=combo), self.assertRaises(ValueError):
+                variants.dispatch_selection('BakaSU', combo)
 
     def test_nova_menu_names_preserve_signed_variant_and_group_order(self):
         self.assertIn('SukiSU-Nova', variants.MANAGER_SELECTIONS)
@@ -46,7 +64,7 @@ class ManagerSelectionTests(unittest.TestCase):
                 variants.selected_managers(value)
 
     def test_groups_never_become_worker_or_package_identities(self):
-        for label in variants.COMBINED_GROUPS:
+        for label in (*variants.COMBINED_GROUPS, '1+4', '2+4+6'):
             with self.subTest(label=label):
                 with self.assertRaises(ValueError):
                     variants.manager_profile(label)

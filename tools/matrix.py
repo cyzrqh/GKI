@@ -272,6 +272,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", nargs="?", const="")
     args = parser.parse_args(argv)
     try:
+        # One dispatch field covers both the selected series and the LTS switch.
+        # The existing --include-lts flag remains available to command-line users.
+        versions = [part.strip() for part in args.kernel_versions.split(",")]
+        if versions[-1].lower() == "lts":
+            args.include_lts = True
+            args.kernel_versions = ",".join(versions[:-1])
         matrix = build_matrix(args.root, args.kernel_versions, args.targets, args.include_lts)
         full_catalog = covers_full_catalog(args.root, matrix, args.include_lts)
         encoded = json.dumps({"include": matrix}, ensure_ascii=False, separators=(",", ":"))

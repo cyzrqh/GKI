@@ -134,6 +134,21 @@ class SelectedGkiReleaseTests(unittest.TestCase):
                          checksums(self.output / 'assets/SHA256SUMS.txt'))
         self.assertEqual({'assets', 'release.md', 'title.txt'}, {path.name for path in self.output.iterdir()})
 
+    def test_all_six_managers_share_one_report_with_distinct_apks_kernels_and_boot_images(self):
+        selection = '1+2+3+4+5+6'
+        variants = selected_managers(selection)
+        self.populate(variants, boot=True, branch='Latest(最新)')
+        result = self.prepare(selection=selection)
+        self.assertEqual({'publish': True, 'kernels': 6, 'assets': 18, 'managers': list(variants)}, result)
+        self.assert_original_assets()
+
+    def test_numbered_apk_only_combines_exactly_the_selected_installers(self):
+        self.populate(('BakaSU', 'KernelSU', 'FinaSU'), kernels=False, branch='Latest(最新)')
+        result = self.prepare(selection='2+4+6', operation='仅编译管理器安装包')
+        self.assertEqual({'publish': False, 'kernels': 0, 'assets': 3,
+                          'managers': ['BakaSU', 'KernelSU', 'FinaSU']}, result)
+        self.assert_original_assets()
+
     def test_three_signed_managers_and_each_paired_kernel_form_one_native_release(self):
         self.populate(boot=True)
         result = self.prepare()
@@ -761,6 +776,15 @@ class SkippedStableReleaseTests(unittest.TestCase):
         self.assertFalse(result['publish'])
         self.assertEqual(list(variants), result['managers'])
         fixture.assert_original_assets()
+
+    def test_oplus_numbered_combination_verifies_every_selected_manager_and_kernel_once(self):
+        selection = '6+2+4+3'
+        variants = ('FinaSU', 'BakaSU', 'KernelSU', 'KernelSU-Next')
+        fixture = self.oplus(selection, variants)
+        receipt = self.resolution(selection, variants, reference=fixture.fixture.ksu_ref)
+        result = fixture.prepare(resolution=receipt)
+        self.assertEqual({'publish': True, 'managers': list(variants), 'kernels': 4, 'assets': 8}, result)
+        self.assertEqual(set(fixture.originals), set(checksums(fixture.output / 'assets/SHA256SUMS.txt')))
 
     def test_oplus_can_publish_when_the_first_requested_manager_has_no_stable_release(self):
         for selection, variants in ((COMBINED_SELECTION, ('BakaSU', 'KernelSU-Next')),

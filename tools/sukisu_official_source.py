@@ -21,6 +21,7 @@ from resolve_build_sources import (NoRedirect, SourceResolutionError, SHA,
 
 
 API = SUKISU_OFFICIAL_ORIGIN + '/api/v1/repos/' + SUKISU_OFFICIAL_REPOSITORY
+VERSION_API = SUKISU_OFFICIAL_ORIGIN + '/api/v1/version'
 MAX_RESPONSE = 8 * 1024 * 1024
 TRANSIENT_HTTP = frozenset((408, 429, 500, 502, 503, 504))
 
@@ -29,25 +30,53 @@ class SukiSUUnavailable(SourceResolutionError):
     """The official host could not be reached after bounded retries."""
 
 
+def _read_endpoint(url: str, *, timeout: int, max_response: int) -> tuple[object, str | None] | None:
+    """Return None only for the empty 404 seen when Forgejo's routes disappear."""
+    request = Request(url, headers={'Accept': 'application/json', 'User-Agent': 'gki-source-resolver'})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+            if response.status != 200 or response.geturl() != url:
+                raise SourceResolutionError('Official SukiSU source returned an unexpected URL or status')
+            raw = response.read(max_response + 1)
+            if len(raw) > max_response:
+                raise SourceResolutionError('Official SukiSU source response is too large')
+            return json.loads(raw), response.headers.get('X-Total-Count')
+    except HTTPError as error:
+        if error.code == 404:
+            with error:
+                if not error.read(1):
+                    return None
+        raise
+
+
 def _request(resource: str, *, missing: bool = False, timeout: int = 60,
              max_response: int = MAX_RESPONSE) -> tuple[object, str | None] | None:
     if resource and (not resource.startswith('/') or any(c in resource for c in '\r\n#')):
         raise SourceResolutionError('Invalid official SukiSU source resource')
     url = API + resource
     for attempt in range(3):
-        request = Request(url, headers={'Accept': 'application/json', 'User-Agent': 'gki-source-resolver'})
         try:
-            with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
-                if response.status != 200 or response.geturl() != url:
-                    raise SourceResolutionError('Official SukiSU source returned an unexpected URL or status')
-                raw = response.read(max_response + 1)
-                if len(raw) > max_response:
-                    raise SourceResolutionError('Official SukiSU source response is too large')
-                return json.loads(raw), response.headers.get('X-Total-Count')
+            result = _read_endpoint(url, timeout=timeout, max_response=max_response)
+            if result is not None:
+                return result
+            # A site-wide empty 404 must not look like a deleted release or
+            # dev branch. Confirm it on a route independent of the repository.
+            service = _read_endpoint(VERSION_API, timeout=min(timeout, 10), max_response=4096)
+            if service is None:
+                if attempt < 2:
+                    time.sleep(attempt + 1)
+                    continue
+                raise SukiSUUnavailable('SukiSU-Nova Forgejo unavailable (site-wide HTTP 404)')
+            info, _ = service
+            if not isinstance(info, dict) or not isinstance(info.get('version'), str) or not info['version'].strip():
+                raise SourceResolutionError('Invalid SukiSU-Nova Forgejo version response')
+            if missing:
+                return None
+            raise SourceResolutionError('Official SukiSU source lookup failed (HTTP 404)')
         except HTTPError as error:
             code = error.code
             error.close()
-            if missing and code == 404:
+            if missing and code == 404 and error.geturl() == url:
                 return None
             if code in TRANSIENT_HTTP:
                 if attempt < 2:

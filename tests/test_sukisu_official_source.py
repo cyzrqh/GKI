@@ -2,6 +2,7 @@
 import base64
 import hashlib
 from http.client import BadStatusLine, IncompleteRead
+import io
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,11 @@ MAIN = 'a' * 40
 DEV = 'b' * 40
 STABLE = 'c' * 40
 REPO = sources.REPOSITORIES['SukiSU']
+VERSION_URL = sources.SUKISU_OFFICIAL_ORIGIN + '/api/v1/version'
+
+
+def not_found(url, body=b''):
+    return HTTPError(url, 404, 'Not Found', {}, io.BytesIO(body))
 
 
 class OfficialSukiSourceTests(unittest.TestCase):
@@ -130,6 +136,71 @@ class OfficialSukiSourceTests(unittest.TestCase):
                 sources.official_selection(REPO, 'Latest(最新)', '')
         self.assertEqual(3, opener.open.call_count)
         github.assert_not_called()
+
+    def test_site_wide_empty_404_defers_both_update_and_prebuild_lookups(self):
+        from check_official_updates import fetch_snapshot
+
+        def offline(request, *, timeout):
+            self.assertIsNone(request.get_header('Authorization'))
+            raise not_found(request.full_url)
+
+        with patch.dict(os.environ, {'GH_TOKEN': 'private'}), \
+                patch.object(official, 'build_opener') as opener, patch.object(official.time, 'sleep'), \
+                patch.object(sources, 'build_opener') as github, patch('manager_prebuild.MANAGERS', ('SukiSU',)):
+            request = opener.return_value.open
+            request.side_effect = offline
+            with self.assertRaises(official.SukiSUUnavailable):
+                fetch_snapshot({})
+            deferred = set()
+            self.assertEqual({}, discover_channels(deferred=deferred))
+            self.assertEqual({'SukiSU'}, deferred)
+            self.assertEqual([official.API, VERSION_URL] * 3 + [official.API + '/releases/latest', VERSION_URL] * 3,
+                             [call.args[0].full_url for call in request.call_args_list])
+            github.assert_not_called()
+
+    def test_resource_404_on_running_service_keeps_existing_missing_and_error_rules(self):
+        version = self.response('', {'version': '1.0.0'})
+        version.geturl.return_value = VERSION_URL
+        with patch.object(official, 'build_opener') as opener, patch.object(official.time, 'sleep') as sleep:
+            request = opener.return_value.open
+            for path in ('/branches/dev', '/releases/latest', '', '/commits/main'):
+                with self.subTest(path=path):
+                    request.side_effect = [not_found(official.API + path), version]
+                    if path in ('/branches/dev', '/releases/latest'):
+                        self.assertIsNone(official.official_json(path, missing=True))
+                    else:
+                        with self.assertRaisesRegex(sources.SourceResolutionError, 'HTTP 404') as caught:
+                            official.official_json(path)
+                        self.assertNotIsInstance(caught.exception, official.SukiSUUnavailable)
+            sleep.assert_not_called()
+
+    def test_invalid_service_probe_cannot_confirm_a_missing_release(self):
+        path = '/releases/latest'
+        invalid = self.response('', {'version': None})
+        invalid.geturl.return_value = VERSION_URL
+        for probe in (invalid, not_found(VERSION_URL, b'not found'), URLError(SSLCertVerificationError('bad cert'))):
+            with self.subTest(probe=probe), patch.object(official, 'build_opener') as opener:
+                opener.return_value.open.side_effect = [not_found(official.API + path), probe]
+                with self.assertRaises(sources.SourceResolutionError) as caught:
+                    official.official_json(path, missing=True)
+                self.assertNotIsInstance(caught.exception, official.SukiSUUnavailable)
+
+    def test_normal_forgejo_not_found_response_does_not_probe_the_service(self):
+        with patch.object(official, 'build_opener') as opener:
+            request = opener.return_value.open
+            request.side_effect = not_found(official.API, b'{"message":"not found"}')
+            with self.assertRaisesRegex(sources.SourceResolutionError, 'HTTP 404') as caught:
+                official.official_json()
+            self.assertNotIsInstance(caught.exception, official.SukiSUUnavailable)
+            self.assertEqual(1, request.call_count)
+
+    def test_forgejo_recovers_after_site_wide_404(self):
+        repo = {'id': 3, 'full_name': 'shirkneko/SukiSU', 'default_branch': 'main'}
+        with patch.object(official, 'build_opener') as opener, patch.object(official.time, 'sleep') as sleep:
+            opener.return_value.open.side_effect = [not_found(official.API), not_found(VERSION_URL),
+                                                    self.response('', repo)]
+            self.assertEqual(repo, official.official_json())
+            sleep.assert_called_once_with(1)
 
     def test_tls_interruption_is_retryable_but_certificate_and_metadata_failures_are_not_deferred(self):
         with patch.object(official, 'build_opener') as opener, patch.object(official.time, 'sleep'):

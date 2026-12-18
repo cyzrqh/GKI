@@ -70,6 +70,21 @@ out_free_type:
         self.assertEqual(result, policy_hooks(result))
         commented = result.replace('#endif\n    return true;', '#endif // #ifdef CONFIG_KSU_SUSFS\n    return true;')
         self.assertEqual(commented, policy_hooks(commented))
+        # FinaSU already supplies all three blocks under its Kbuild ABI probe.
+        native = result.replace('#ifdef CONFIG_KSU_SUSFS', '#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION')
+        probe = ("ifeq ($(CONFIG_KSU_SUSFS),y)\n"
+                 "SUSFS_REGISTRATION_PROBE := $(shell grep -q 'susfs_add_sus_type' "
+                 "$(srctree)/fs/susfs.c 2>/dev/null; echo $$?)\n"
+                 "ifeq ($(SUSFS_REGISTRATION_PROBE),0)\n"
+                 "ccflags-y += -DKSU_SUSFS_HAS_TYPE_REGISTRATION=1\nendif\nendif\n")
+        self.assertEqual(native, policy_hooks(native, fina_kbuild=probe))
+        for invalid in ('', probe.replace('=1', '=0'), probe.replace('susfs.c', 'unknown.c'), probe * 2):
+            with self.subTest(probe=invalid), self.assertRaisesRegex(ValueError, 'registration probe'):
+                policy_hooks(native, fina_kbuild=invalid)
+        for mutation in (native.replace(TYPE_CALL, ''), native.replace(TYPE_CALL, TYPE_CALL * 2),
+                         native.replace('#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION', '#ifdef OTHER', 1)):
+            with self.subTest(native=mutation), self.assertRaises(ValueError):
+                policy_hooks(mutation, fina_kbuild=probe)
         for mutation in (result.replace(TYPE_CALL, TYPE_CALL.replace('type->value', 'other')),
                          result.replace('#ifdef CONFIG_KSU_SUSFS\n    ' + TYPE_CALL,
                                         '#ifdef OTHER\n    ' + TYPE_CALL),

@@ -56,8 +56,21 @@ def guard(lines: str, feature: str = 'CONFIG_KSU_SUSFS') -> str:
     return f'#ifdef {feature}\n{lines}\n#endif\n'
 
 
-def policy_hooks(text: str, *, baka_layout: bool = False) -> str:
+def policy_hooks(text: str, *, baka_layout: bool = False, fina_kbuild: str = '') -> str:
     """Record each new type and the original AV bits, before modifying them."""
+    # New FinaSU uses a build-time ABI probe for all three existing blocks.
+    # Only recognize the native guard when the build really supplies it.
+    registration_guard = 'CONFIG_KSU_SUSFS'
+    native_guard = 'KSU_SUSFS_HAS_TYPE_REGISTRATION'
+    if native_guard in text:
+        probe = ("SUSFS_REGISTRATION_PROBE := $(shell grep -q 'susfs_add_sus_type' "
+                 "$(srctree)/fs/susfs.c 2>/dev/null; echo $$?)\n"
+                 "ifeq ($(SUSFS_REGISTRATION_PROBE),0)\n"
+                 "ccflags-y += -DKSU_SUSFS_HAS_TYPE_REGISTRATION=1\nendif\n")
+        if (baka_layout or fina_kbuild.count(probe) != 1 or fina_kbuild.count(native_guard) != 1
+                or text.count('#ifdef ' + native_guard + '\n') != 3):
+            raise ValueError('Review the FinaSU SUSFS policy type registration probe')
+        registration_guard = native_guard
     if AVD in text or TYPE in text:
         extern = re.compile(r'(?m)^extern int ' + AVD + r'\(u32 s_type, u32 t_type, '
                             r'u(?:16|32) (?:type|c_type), u32 orig_avd_allowed\);$')
@@ -103,11 +116,12 @@ def policy_hooks(text: str, *, baka_layout: bool = False) -> str:
             return body
         tail = ('        ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);\n'
                 '    }\n\n')
-        registration = (r'#ifdef CONFIG_KSU_SUSFS\n    ' + re.escape(TYPE_CALL)
+        registration = ('#ifdef ' + registration_guard + r'\n    ' + re.escape(TYPE_CALL)
                         + r'\n#endif[^\S\n]*(?://[^\n]*)?\n')
         successes = list(re.finditer(re.escape(tail) + '(?P<registration>' + registration + ')?'
                                      + r'    return true;\n', body))
-        if (len(successes) != 1 or body.count(TYPE) != bool(successes[0]['registration'])):
+        if (len(successes) != 1 or body.count(TYPE) != bool(successes[0]['registration'])
+                or (registration_guard == native_guard and not successes[0]['registration'])):
             raise ValueError('Review the existing SUSFS policy type registration')
         success = successes[0]
         if success['registration']:
@@ -308,7 +322,9 @@ def complete(source: Path, dependency: Path, variant: str) -> None:
     dispatch = kernel / ('extension/susfs.c' if variant == 'FinaSU' else 'supercall/dispatch.c')
     policy = kernel / 'selinux/sepolicy.c'
     updates = {kconfig: text, observer: priority_observer(read(observer, source), native_fina_guard=variant == 'FinaSU'),
-               dispatch: priority_dispatch(read(dispatch, source)), policy: policy_hooks(read(policy, source))}
+               dispatch: priority_dispatch(read(dispatch, source)),
+               policy: policy_hooks(read(policy, source),
+                                    fina_kbuild=read(kernel / 'Kbuild', source) if variant == 'FinaSU' else '')}
     if variant == 'KernelSU-Next' and 'config KSU_THRONE_TRACKER_ALWAYS_THREADED\n' in text:
         tracker = kernel / 'manager/throne_tracker.c'
         updates[tracker] = priority_thread(read(tracker, source))

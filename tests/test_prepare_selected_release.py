@@ -594,6 +594,41 @@ class SkippedStableReleaseTests(unittest.TestCase):
                     self.assertNotIn(row['variant'], title)
                     self.assertIn('- ' + row['variant'] + '：官方尚未发布正式版。', notes)
 
+    def test_oplus_latest_nova_outage_excludes_it_from_jobs_and_release_assets(self):
+        from manager_matrix_layout import layout
+        from manager_variants import public_manager_selection
+        from resolve_build_sources import NoStableRelease, REPOSITORIES
+        from resolve_manager_selection import NOVA_UNAVAILABLE_REASON, resolve_selection
+        from sukisu_official_source import SukiSUUnavailable
+
+        group = public_manager_selection(COMBINED_SELECTION)
+        variants = ('BakaSU', 'KernelSU-Next')
+        fixture = SelectedOplusReleaseTests()
+        fixture.selection, fixture.variants, fixture.branch = group, variants, 'Latest(最新)'
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+
+        def lookup(repository, tier, custom_ref):
+            if repository == REPOSITORIES['SukiSU']:
+                raise SukiSUUnavailable('site-wide HTTP 404')
+            if tier == 'Stable(标准)':
+                if repository == REPOSITORIES['BakaSU']:
+                    raise NoStableRelease()
+                return 'd' * 40, 'v3.4.2'
+            return fixture.fixture.ksu_ref, 'main'
+
+        with mock.patch('resolve_build_sources.official_selection', side_effect=lookup):
+            receipt = resolve_selection(group, '最新版', susfs=True)
+        jobs = layout({'include': [fixture.fixture.profile]}, {'include': [{'kmi': 'android14-6.1'}]}, group, receipt)
+        for key in ('kernel_primary', 'ddk_build_matrix'):
+            self.assertEqual(list(variants), [row['variant'] for row in jobs[key]['include']])
+        result = fixture.prepare(resolution=receipt)
+        self.assertTrue(result['publish'])
+        self.assertEqual(list(variants), result['managers'])
+        self.assertNotIn('SukiSU', (fixture.output / 'title.txt').read_text(encoding='utf-8'))
+        self.assertIn(NOVA_UNAVAILABLE_REASON, (fixture.output / 'release.md').read_text(encoding='utf-8'))
+        self.assertEqual(set(fixture.originals), set(checksums(fixture.output / 'assets/SHA256SUMS.txt')))
+
     def test_latest_groups_publish_only_distinct_sources_on_gki_and_oplus(self):
         from resolve_build_sources import source_result
         from resolve_manager_selection import LATEST_STABLE_REASON

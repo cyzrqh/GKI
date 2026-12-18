@@ -1,7 +1,8 @@
-"""Freeze group sources, skipping absent stable or identical latest releases."""
+"""Freeze official sources and record explicit reasons for combined-build omissions."""
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,13 @@ import sys
 from manager_variants import selected_managers, public_manager_selection
 from resolve_build_sources import (NoStableRelease, REPOSITORIES, SHA, TIERS, TIER_ALIASES,
                                    SourceResolutionError, resolve_sources, validate_ref)
+from sukisu_official_source import SukiSUUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_REASON = '官方尚未发布正式版'
 LEGACY_SKIP_REASON = '暂无通过校验的正式版'
 LATEST_STABLE_REASON = '最新版与正式版源码相同'
+NOVA_UNAVAILABLE_REASON = '官方源重试后仍不可用，无法核实所选版本'
 SOURCE_FIELDS = {'ksu_ref', 'ksu_repo', 'ksu_short', 'ksu_source_branch', 'effective_ksu_branch'}
 FIELDS = {'schema_version', 'selection', 'tier', 'active_managers', 'skipped_managers', 'sources'}
 
@@ -67,6 +70,8 @@ def validate_receipt(document, selection=None):
     if omitted and (len(requested) < 2 or tier not in ('Stable(标准)', 'Latest(最新)')):
         raise ValueError('Only combined stable/latest builds can skip a manager')
     for name, row in zip(omitted, skipped):
+        if name == 'SukiSU' and row == {'variant': name, 'reason': NOVA_UNAVAILABLE_REASON}:
+            continue
         if tier == 'Stable(标准)':
             if row not in ({'variant': name, 'reason': SKIP_REASON}, {'variant': name, 'reason': LEGACY_SKIP_REASON}):
                 raise ValueError('Unexpected skipped-manager identity or reason')
@@ -100,22 +105,28 @@ def resolve_selection(selection, tier, custom_ref='', susfs=False):
     lookup = {'live_channel': True} if channel in ('Stable(标准)', 'Latest(最新)') else {}
     active, skipped, sources = [], [], {}
     for variant in requested:
+        stable = None
         try:
             source = resolve_sources(ROOT, variant, tier, custom_ref, susfs, **lookup)
+            if len(requested) > 1 and channel == 'Latest(最新)':
+                # An unpublished stable release leaves latest eligible.
+                with suppress(NoStableRelease):
+                    stable = resolve_sources(ROOT, variant, 'Stable(标准)', '', susfs, **lookup)
+        except SukiSUUnavailable:
+            if variant != 'SukiSU' or len(requested) < 2 or channel not in ('Stable(标准)', 'Latest(最新)'):
+                raise
+            # Discard a partially resolved pair if the comparison lookup failed.
+            skipped.append({'variant': variant, 'reason': NOVA_UNAVAILABLE_REASON})
+            continue
         except NoStableRelease:
             if len(requested) < 2 or channel != 'Stable(标准)':
                 raise
             skipped.append({'variant': variant, 'reason': SKIP_REASON})
             continue
-        if len(requested) > 1 and channel == 'Latest(最新)':
-            try:
-                stable = resolve_sources(ROOT, variant, 'Stable(标准)', '', susfs, **lookup)
-            except NoStableRelease:
-                stable = None  # No formal counterpart: keep building latest.
-            if stable is not None and source['ksu_ref'] == stable['ksu_ref']:
-                skipped.append({'variant': variant, 'reason': LATEST_STABLE_REASON,
-                                'latest_source': source, 'stable_source': stable})
-                continue
+        if stable is not None and source['ksu_ref'] == stable['ksu_ref']:
+            skipped.append({'variant': variant, 'reason': LATEST_STABLE_REASON,
+                            'latest_source': source, 'stable_source': stable})
+            continue
         active.append(variant)
         sources[variant] = source
     return validate_receipt({'schema_version': 1, 'selection': selection, 'tier': tier,
@@ -129,6 +140,10 @@ def _outputs(values):
                 stream.write(key + '=' + value + '\n')
 
 
+def _nova_unavailable(receipt):
+    return any(row['reason'] == NOVA_UNAVAILABLE_REASON for row in receipt['skipped_managers'])
+
+
 def selection_summary(receipt):
     receipt = validate_receipt(receipt)
     lines = ['### 本次管理器选择', '', '参与构建：'
@@ -140,8 +155,12 @@ def selection_summary(receipt):
     for row in receipt['skipped_managers']:
         lines.append('- 跳过 ' + public_manager_selection(row['variant']) + '：' + row['reason'] + '。')
     if not receipt['active_managers']:
-        message = ('所选管理器的最新版均与正式版相同' if effective_tier(receipt['tier']) == 'Latest(最新)'
-                   else '所选管理器均未发布官方正式版')
+        if _nova_unavailable(receipt):
+            message = '没有可构建的管理器'
+        elif effective_tier(receipt['tier']) == 'Latest(最新)':
+            message = '所选管理器的最新版均与正式版相同'
+        else:
+            message = '所选管理器均未发布官方正式版'
         lines += ['', message + '，本次不编译、不发行。']
     return '\n'.join(lines) + '\n'
 
@@ -164,6 +183,8 @@ def main(argv=None):
             print('Fixed official source: ' + public_manager_selection(args.source_for) + '@' + source['ksu_ref'])
         else:
             receipt = resolve_selection(args.selection, args.tier, args.custom_ref, args.susfs == 'true')
+            if _nova_unavailable(receipt):
+                print(f'::warning::SukiSU-Nova {NOVA_UNAVAILABLE_REASON}，本次跳过该管理器。', file=sys.stderr)
             encoded = json.dumps(receipt, ensure_ascii=False, separators=(',', ':'))
             _outputs({'active_managers': json.dumps(receipt['active_managers'], separators=(',', ':')),
                       'active_count': str(len(receipt['active_managers'])), 'resolution': encoded})

@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import resolve_build_sources as sources
 import resolve_manager_selection as selection
 from approved_manager_builds import LATEST, STABLE
-from manager_variants import COMBINED_GROUPS, COMBINED_SELECTION, MANAGERS, selected_managers
+from manager_variants import COMBINED_GROUPS, COMBINED_SELECTION, MANAGERS, public_manager_selection, selected_managers
+from sukisu_official_source import SukiSUUnavailable
 
 
 def source(variant, tier='正式版', reference=None, branch=None):
@@ -50,6 +51,59 @@ def resolve_latest(group=COMBINED_SELECTION, same=(), unreleased=(), *, calls=No
 
 
 class ManagerSelectionTests(unittest.TestCase):
+    def test_nova_outage_skips_only_nova_even_when_comparing_against_stable(self):
+        group = public_manager_selection(COMBINED_SELECTION)
+        for tier, failed in (('最新版', LATEST), ('最新版', STABLE), ('正式版', STABLE)):
+            def choose(root, variant, channel, custom_ref, susfs, *, live_channel=False):
+                self.assertTrue(live_channel)
+                if variant == 'SukiSU' and selection.effective_tier(channel) == failed:
+                    raise SukiSUUnavailable('private response')
+                return source(variant, channel)
+
+            with self.subTest(tier=tier, failed=failed), patch.object(selection, 'resolve_sources', side_effect=choose):
+                receipt = selection.resolve_selection(group, tier, susfs=True)
+                active = ('BakaSU', 'KernelSU-Next')
+                self.assertEqual(active, selection.active_managers(group, json.dumps(receipt)))
+                self.assertEqual({name: source(name, tier) for name in active}, receipt['sources'])
+                self.assertEqual([{'variant': 'SukiSU', 'reason': selection.NOVA_UNAVAILABLE_REASON}],
+                                 receipt['skipped_managers'])
+                self.assertIn('跳过 SukiSU-Nova', selection.selection_summary(receipt))
+                self.assertNotIn('private response', json.dumps(receipt))
+
+    def test_nova_outage_cannot_skip_single_custom_dev_or_other_managers(self):
+        with patch.object(selection, 'resolve_sources', side_effect=SukiSUUnavailable('offline')):
+            for group, tier in (('SukiSU-Nova', '最新版'), ('SukiSU', '正式版'),
+                                (COMBINED_SELECTION, 'Custom(自定义)'), (COMBINED_SELECTION, 'Dev(开发)'),
+                                ('KowSU + KernelSU + FinaSU', '最新版')):
+                with self.subTest(group=group, tier=tier), self.assertRaises(SukiSUUnavailable):
+                    selection.resolve_selection(group, tier)
+
+    def test_nova_outage_receipt_rejects_other_managers_or_partial_sources(self):
+        for tier in ('最新版', '正式版'):
+            for skipped in ('SukiSU', 'BakaSU'):
+                row = resolve(missing=(skipped,)) if tier == '正式版' else resolve_latest(same=(skipped,))
+                row['skipped_managers'] = [{'variant': skipped, 'reason': selection.NOVA_UNAVAILABLE_REASON}]
+                if skipped == 'SukiSU':
+                    row['skipped_managers'][0]['latest_source'] = source(skipped, LATEST)
+                with self.subTest(tier=tier, skipped=skipped), self.assertRaises(ValueError):
+                    selection.validate_receipt(row)
+
+    def test_outage_with_no_other_builds_warns_without_claiming_all_versions_match(self):
+        def choose(root, variant, channel, custom_ref, susfs, *, live_channel=False):
+            if variant == 'SukiSU':
+                raise SukiSUUnavailable('private response')
+            return source(variant, channel, reference='a' * 40)
+
+        with patch.object(selection, 'resolve_sources', side_effect=choose), \
+                patch.object(selection, '_outputs') as outputs, contextlib.redirect_stderr(io.StringIO()) as errors, \
+                contextlib.redirect_stdout(io.StringIO()) as summary:
+            self.assertEqual(0, selection.main(['--selection', COMBINED_SELECTION, '--tier', '最新版']))
+        self.assertEqual('0', outputs.call_args.args[0]['active_count'])
+        self.assertIn('::warning::', errors.getvalue())
+        self.assertNotIn('private response', errors.getvalue())
+        self.assertIn('本次不编译、不发行', summary.getvalue())
+        self.assertNotIn('均与正式版相同', summary.getvalue())
+
     def test_each_combination_can_skip_first_middle_or_last_without_changing_channel(self):
         for group, requested in COMBINED_GROUPS.items():
             for missing in requested:

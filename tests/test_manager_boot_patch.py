@@ -391,6 +391,46 @@ class BakaHostCopySourceTests(unittest.TestCase):
         with self.assertRaisesRegex(boot.VerificationError, 'audited KPM port.*unexpected.rs'):
             boot.validate_native_sources(self.source, self.reference)
 
+    def prepare_android_locks(self):
+        script = (ROOT / 'tools/build_manager_native.sh').read_text(encoding='utf-8')
+        setup = script.split("lock_dir=$(python3 - <<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        return subprocess.run([sys.executable, '-c', setup], cwd=self.source,
+                              env={**os.environ, 'RUNNER_TEMP': str(self.root)},
+                              capture_output=True, text=True, timeout=30)
+
+    def test_bakasu_android_lock_rewrites_are_private_to_each_crate_and_abi(self):
+        script = (ROOT / 'tools/build_manager_native.sh').read_text(encoding='utf-8')
+        init = script.index('export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksuinit/Cargo.lock"')
+        daemon = script.index('export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksud/Cargo.lock"')
+        self.assertLess(script.index('for abi in $abis'), script.index('lock_dir=$(python3'))
+        self.assertLess(init, script.index('build "${locked[@]}"'))
+        self.assertLess(script.index('--manifest-path userspace/ksuinit/Cargo.toml'), daemon)
+        self.assertLess(daemon, script.index('clean --manifest-path userspace/ksud/Cargo.toml'))
+        folders = set()
+        for _ in range(2):
+            result = self.prepare_android_locks()
+            self.assertEqual(0, result.returncode, result.stderr)
+            folder = Path(result.stdout.strip())
+            self.assertEqual(self.root.resolve(), folder.parent)
+            folders.add(folder)
+            for crate in ('ksuinit', 'ksud'):
+                original = self.source / 'userspace' / crate / 'Cargo.lock'
+                private = folder / crate / 'Cargo.lock'
+                self.assertEqual(original.read_bytes(), private.read_bytes())
+                self.assertFalse(private.samefile(original))
+                private.write_bytes(b'# build-std resolved a separate dependency graph\n')
+        self.assertEqual(2, len(folders))
+        boot.validate_native_sources(self.source, self.reference)
+
+    def test_bakasu_android_lock_isolation_does_not_hide_a_dirty_source(self):
+        lock = self.write('userspace/ksud/Cargo.lock', b'# changed dependency\n')
+        result = self.prepare_android_locks()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('dependency lock differs', result.stderr)
+        self.assertEqual(b'# changed dependency\n', lock.read_bytes())
+        with self.assertRaisesRegex(boot.VerificationError, 'Cargo.lock'):
+            boot.validate_native_sources(self.source, self.reference)
+
     def test_native_patcher_dependency_or_cli_bytes_cannot_be_changed(self):
         for relative in (*boot.protected_host_sources('BakaSU'), 'userspace/ksuinit/src/lib.rs'):
             path = self.source / relative

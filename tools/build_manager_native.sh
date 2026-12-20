@@ -77,7 +77,26 @@ for abi in $abis; do
     cargo_cmd=(cargo)
     extra=()
     locked=(--locked)
-    if [ "$KSU_VARIANT" = BakaSU ]; then cargo_cmd=(cargo +nightly); fi
+    if [ "$KSU_VARIANT" = BakaSU ]; then
+      cargo_cmd=(cargo +nightly)
+      # Cargo clean -p resolves dependencies too. Give each crate and ABI a
+      # private lock, so RISC-V build-std cannot change the host verifier's inputs.
+      lock_dir=$(python3 - <<'PY'
+from pathlib import Path
+import os, subprocess, tempfile
+
+folder = Path(tempfile.mkdtemp(prefix='bakasu-locks-', dir=os.environ.get('RUNNER_TEMP'))).resolve()
+for crate in ('ksuinit', 'ksud'):
+    lock = Path('userspace') / crate / 'Cargo.lock'
+    original = subprocess.check_output(['git', 'show', 'HEAD:' + lock.as_posix()])
+    if lock.is_symlink() or not lock.is_file() or lock.read_bytes() != original:
+        raise SystemExit('BakaSU dependency lock differs from the selected source: ' + str(lock))
+    (folder / crate).mkdir()
+    (folder / crate / 'Cargo.lock').write_bytes(original)
+print(folder)
+PY
+)
+    fi
     if [ "$arch" = riscv64 ]; then
       # Same pinned toolchain/standard-library build used by upstream Next.
       retry_cmd 3 5 rustup toolchain install nightly-2026-09-23 --profile minimal --component rust-src
@@ -93,6 +112,9 @@ for abi in $abis; do
     builtins="$($compiler --print-resource-dir)/lib/linux/libclang_rt.builtins-${arch}-android.a"
     test -f "$builtins"
     if [ -f userspace/ksuinit/Cargo.toml ]; then
+      if [ "$KSU_VARIANT" = BakaSU ]; then
+        export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksuinit/Cargo.lock"
+      fi
       echo "Building official $abi ksuinit with all original features."
       retry_cmd 2 10 env RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
         "${cargo_cmd[@]}" build "${locked[@]}" "${extra[@]}" --manifest-path userspace/ksuinit/Cargo.toml --target "$triple" --release
@@ -100,6 +122,9 @@ for abi in $abis; do
       cp "$CARGO_TARGET_DIR/$triple/release/ksuinit" "userspace/ksud/bin/$arch/ksuinit"
     fi
     echo "Building official $abi ksud with its full native asset set."
+    if [ "$KSU_VARIANT" = BakaSU ]; then
+      export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksud/Cargo.lock"
+    fi
     "${cargo_cmd[@]}" clean --manifest-path userspace/ksud/Cargo.toml -p ksud --target "$triple" --release
     retry_cmd 2 10 env RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$builtins" \
       "${cargo_cmd[@]}" build "${locked[@]}" "${extra[@]}" --target "$triple" --release --manifest-path userspace/ksud/Cargo.toml

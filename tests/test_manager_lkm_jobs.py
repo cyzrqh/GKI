@@ -267,6 +267,8 @@ class ManagerLkmJobTests(unittest.TestCase):
         port_lock = self.directory / 'config/bakasu-kpm-port.json'
         patch_file.write_bytes(b'audited-port-patch-A\n')
         port_lock.write_bytes(b'{"reviewed_port": 1}\n')
+        adapter = self.directory / 'tools/restore_bakasu_kpm.py'
+        adapter.write_bytes(b'# paired package check\n')
         identity = {'inputs.kernelsu_variant': 'BakaSU',
                     'needs.prepare-matrix.outputs.manager_package': 'com.resukisu.resukisu'}
         template = jobs.lkm_cache_key('matrix.kmi', 'matrix.ddk_short')
@@ -274,13 +276,14 @@ class ManagerLkmJobTests(unittest.TestCase):
         old = ('gki-sukisu-lkm-v3-full-Linux-X64-' + 'a' * 40 + '-' + 'd' * 16 + '-com.resukisu.resukisu-730-'
                + 'b' * 64 + '-android12-5.10-' + 'c' * 16)
         digest = hashlib.sha256(hashlib.sha256(patch_file.read_bytes()).digest()
-                                + hashlib.sha256(port_lock.read_bytes()).digest()).hexdigest()
+                                + hashlib.sha256(port_lock.read_bytes()).digest()
+                                + hashlib.sha256(adapter.read_bytes()).digest()).hexdigest()
         baseline = render_key(template, root=self.directory, **identity)
         native = github_exact_file_hash(ROOT, ['tools/build_manager_extras*.sh', 'tools/manager_full_native.py'])
         self.assertEqual(old + '-native-' + native + '-kpm-' + digest, baseline)
         self.assertEqual(baseline, render_key(fixed, root=self.directory, **identity))
         self.assertNotEqual(old, baseline)
-        for path in (patch_file, port_lock):
+        for path in (patch_file, port_lock, adapter):
             before = path.read_bytes()
             path.write_bytes(before + b'changed')
             with self.subTest(path=path.name):

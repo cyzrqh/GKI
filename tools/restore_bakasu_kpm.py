@@ -408,6 +408,25 @@ def split_manager_port(manifest: dict, patch: bytes) -> tuple[dict, bytes]:
     return {**manifest, 'files': files}, mapped
 
 
+APK_SIGN = 'kernel/manager/apk_sign.c'
+
+
+def bind_manager_package(data: bytes) -> bytes:
+    """Keep the paired package check when multi-manager mode skips the directory filter."""
+    signature = b'bool is_manager_apk(char *path, u8 *signature_index)\n{\n'
+    verify = b'    return check_v2_signature(path, signature_index);\n}'
+    if (data.count(signature) != 1 or signature + verify not in data
+            or data.count(b'int get_pkg_from_apk_path(char *pkg, const char *path)\n{') != 1):
+        raise KpmPortError('Review the BakaSU manager package and signature checks')
+    check = b'''    char pkg[KSU_MAX_PACKAGE_NAME];
+
+    if (get_pkg_from_apk_path(pkg, path) < 0 || strcmp(pkg, KSU_MANAGER_PACKAGE) != 0)
+        return false;
+
+'''
+    return data.replace(signature + verify, signature + check + verify, 1)
+
+
 def expected_port(source: Path, reference: str, manifest: dict, patch: bytes) -> tuple[dict, dict]:
     if split_settings(head_file(source, reference, SETTINGS)):
         manifest, patch = split_manager_port(manifest, patch)
@@ -445,6 +464,13 @@ def expected_port(source: Path, reference: str, manifest: dict, patch: bytes) ->
                 if digest(data) != item['after_sha256'] or len(data) != item['after_size']:
                     raise KpmPortError('BakaSU KPM patch output differs from its audited file lock')
             after[name] = data
+    # BakaSU moved package filtering out of apk_sign.c. Its new directory
+    # filter is compiled out in the multi-manager builds used for our cert.
+    # Include this change in the same exact-source receipt and reverse check.
+    signing = head_file(source, reference, APK_SIGN)
+    if signing is not None and b'KSU_MANAGER_PACKAGE' not in signing:
+        before[APK_SIGN] = signing
+        after[APK_SIGN] = bind_manager_package(signing)
     return before, after
 
 

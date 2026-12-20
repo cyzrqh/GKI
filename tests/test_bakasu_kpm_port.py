@@ -167,6 +167,25 @@ class BakaKpmPortTests(unittest.TestCase):
     def restore(self):
         return port.restore_bakasu_kpm(self.source, self.reference)
 
+    def test_package_check_is_bound_to_the_verified_port_and_still_requires_the_signature(self):
+        original = (b'int get_pkg_from_apk_path(char *pkg, const char *path)\n{\n    return -1;\n}\n'
+                    b'bool is_manager_apk(char *path, u8 *signature_index)\n{\n'
+                    b'    return check_v2_signature(path, signature_index);\n}\n')
+        path = self.write(port.APK_SIGN, original)
+        self.command('add', port.APK_SIGN)
+        self.reference = self.commit('upstream moved package filter to single manager mode')
+        receipt = self.restore()
+        self.assertEqual(receipt, self.restore())
+        bound = path.read_bytes()
+        self.assertIn(b'get_pkg_from_apk_path(pkg, path) < 0 || strcmp(pkg, KSU_MANAGER_PACKAGE) != 0)', bound)
+        self.assertTrue(bound.endswith(b'return false;\n\n    return check_v2_signature(path, signature_index);\n}\n'))
+        self.assertEqual(port.digest(bound), receipt['files'][port.APK_SIGN]['after_sha256'])
+        path.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, 'exact audited port'):
+            port.verify_bakasu_kpm_port(self.source, self.reference, scope=('kernel',))
+        with self.assertRaisesRegex(ValueError, 'signature checks'):
+            port.bind_manager_package(original.replace(b'check_v2_signature', b'new_verifier'))
+
     def test_exact_application_and_idempotent_verification_keep_original_git_identity(self):
         original_tree = self.command('rev-parse', 'HEAD^{tree}')
         result = self.restore()

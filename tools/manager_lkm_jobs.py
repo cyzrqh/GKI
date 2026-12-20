@@ -146,7 +146,7 @@ def lkm_cache_key(kmi_expr: str, ddk_short_expr: str) -> str:
     # bridge. Bind both producer and consumer to the exact reviewed port;
     # the false branch is empty so every existing SukiSU cache key is intact.
     return (key + expression("inputs.kernelsu_variant == 'BakaSU' && "
-        "format('-kpm-{0}', hashFiles('tools/patches/bakasu-kpm.patch', 'config/bakasu-kpm-port.json')) || ''")
+        "format('-kpm-{0}', hashFiles('tools/patches/bakasu-kpm.patch', 'config/bakasu-kpm-port.json', 'tools/restore_bakasu_kpm.py')) || ''")
         + expression("inputs.kernelsu_variant != 'SukiSU' && inputs.kernelsu_variant != 'BakaSU' && "
         "format('-kpm-{0}', hashFiles('tools/additional_manager_kpm.py', 'tools/patches/bakasu-kpm.patch', 'config/bakasu-kpm-port.json')) || ''"))
 

@@ -13,8 +13,12 @@
     },
     "BakaSU": {
       "Latest(最新)": {
-        "reference": "ed3c98302882e9e47b03e71586962d9dd4d151ec",
+        "reference": "3048ad8f707e6b72bb9f49da910a1a8e703f085a",
         "source_branch": "main"
+      },
+      "Stable(标准)": {
+        "reference": "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac",
+        "source_branch": "v1.0.0"
       }
     },
     "KernelSU-Next": {
@@ -23,7 +27,7 @@
         "source_branch": "v3.4.2"
       },
       "Latest(最新)": {
-        "reference": "b810f4c6e78bbde8fba7a5f5d2d9c609634092ab",
+        "reference": "637c18ba359ea6e63bb7d32e1876853513dc447c",
         "source_branch": "dev"
       }
     },
@@ -45,11 +49,11 @@
     },
     "FinaSU": {
       "Stable(标准)": {
-        "reference": "a85c03ab6be57fd1a81a6d345eb5aa8275652b42",
-        "source_branch": "v1.7.0"
+        "reference": "2021267c6a532ebe46354cfeb6211baf15919d13",
+        "source_branch": "v2.0.6"
       },
       "Latest(最新)": {
-        "reference": "a85c03ab6be57fd1a81a6d345eb5aa8275652b42",
+        "reference": "2021267c6a532ebe46354cfeb6211baf15919d13",
         "source_branch": "master"
       }
     }

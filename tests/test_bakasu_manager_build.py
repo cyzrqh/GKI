@@ -146,7 +146,7 @@ base { archivesName.set("BakaSU_${managerVersionName}_$managerVersionCode") }
         self.assertIn('    # Keep NDK/compiler variables local', native)
         self.assertIn('export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"', native)
         self.assertIn('cargo_cmd=(cargo +nightly)', native)
-        self.assertIn('--manifest-path userspace/ksud/Cargo.toml', native)
+        self.assertIn('--manifest-path "$crates/ksud/Cargo.toml"', native)
         self.assertIn('jniLibs/$abi/libksud.so', native)
         self.assertNotIn('bash ./gradlew', native)
         gradle = SCRIPT[SCRIPT.index('bash "$build_tools/build_manager_native.sh"'):]

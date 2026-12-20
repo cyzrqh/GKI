@@ -393,25 +393,28 @@ class BakaHostCopySourceTests(unittest.TestCase):
 
     def prepare_android_locks(self):
         script = (ROOT / 'tools/build_manager_native.sh').read_text(encoding='utf-8')
-        setup = script.split("lock_dir=$(python3 - <<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        setup = script.split("crates=$(python3 - <<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
         return subprocess.run([sys.executable, '-c', setup], cwd=self.source,
                               env={**os.environ, 'RUNNER_TEMP': str(self.root)},
                               capture_output=True, text=True, timeout=30)
 
     def test_bakasu_android_lock_rewrites_are_private_to_each_crate_and_abi(self):
         script = (ROOT / 'tools/build_manager_native.sh').read_text(encoding='utf-8')
-        init = script.index('export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksuinit/Cargo.lock"')
-        daemon = script.index('export CARGO_RESOLVER_LOCKFILE_PATH="$lock_dir/ksud/Cargo.lock"')
-        self.assertLess(script.index('for abi in $abis'), script.index('lock_dir=$(python3'))
-        self.assertLess(init, script.index('build "${locked[@]}"'))
-        self.assertLess(script.index('--manifest-path userspace/ksuinit/Cargo.toml'), daemon)
-        self.assertLess(daemon, script.index('clean --manifest-path userspace/ksud/Cargo.toml'))
+        self.assertIn('unset CARGO_RESOLVER_LOCKFILE_PATH', script)
+        self.assertNotIn('CARGO_RESOLVER_LOCKFILE_PATH=', script)
+        self.assertLess(script.index('for abi in $abis'), script.index('crates=$(python3'))
+        self.assertIn('ln -s "$source_dir/userspace/ksud/bin" "$crates/ksud/bin"', script)
+        self.assertIn('--manifest-path "$crates/ksuinit/Cargo.toml"', script)
+        self.assertEqual(2, script.count('--manifest-path "$crates/ksud/Cargo.toml"'))
         folders = set()
         for _ in range(2):
             result = self.prepare_android_locks()
             self.assertEqual(0, result.returncode, result.stderr)
             folder = Path(result.stdout.strip())
-            self.assertEqual(self.root.resolve(), folder.parent)
+            self.assertEqual(self.source.resolve(), folder.parent)
+            self.assertFalse((folder / 'ksud/bin').exists())
+            self.assertEqual(self.after, (folder / 'ksud/src/android/cli.rs').read_bytes())
+            self.assertEqual(self.reference, self.git('-C', str(folder / 'ksud'), 'rev-parse', 'HEAD'))
             folders.add(folder)
             for crate in ('ksuinit', 'ksud'):
                 original = self.source / 'userspace' / crate / 'Cargo.lock'

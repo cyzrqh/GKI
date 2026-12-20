@@ -15,6 +15,8 @@ import re
 import sys
 import uuid
 
+from bakasu_layout import phone_module, split_path
+
 PACKAGE = 'com.resukisu.resukisu'
 MARKER = 'GKI_REPOSITORY_MANAGER_TRUST_V1'
 JAVA = 'manager/app/src/main/java/org/bakasu/bakasu/'
@@ -164,7 +166,8 @@ def configure_notice(source: Path, identity: dict) -> list[str]:
     _, _, kbuild, _ = read_source(root, 'kernel/Kbuild')
     if not re.search(r'(?m)^REPO_NAME\s*:=\s*(?:BakaSU|ReSukiSU)\s*$', kbuild):
         raise NoticeError('Repository notice configuration is limited to native BakaSU sources')
-    inputs = {key: read_source(root, relative) for key, relative in FILES.items()}
+    mobile = phone_module(root) == 'mobile'
+    inputs = {key: read_source(root, split_path(relative) if mobile else relative) for key, relative in FILES.items()}
     markers = [text.count(MARKER) for _, _, text, _ in inputs.values()]
     if markers not in ([0] * len(FILES), [1] * len(FILES)):
         raise NoticeError('BakaSU notice sources contain a partial or duplicate repository patch')

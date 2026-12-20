@@ -6,6 +6,10 @@ tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source_dir="$(cd "$source_dir" && pwd -P)"
 cd "$source_dir"
 abis=$(python3 "$tools_dir/manager_full_native.py" abis --source "$source_dir")
+app_module=app
+if [ "$KSU_VARIANT" = BakaSU ]; then
+  app_module=$(python3 "$tools_dir/bakasu_layout.py" "$source_dir")
+fi
 export CARGO_TARGET_DIR="$source_dir/target"
 export CARGO_NET_RETRY="${CARGO_NET_RETRY:-5}"
 retry_cmd() {
@@ -115,7 +119,7 @@ for path in assets.rglob('*'):
     if path.is_file() and not path.name.startswith('.') and path.name.encode() not in raw:
         raise SystemExit('The daemon omitted an original or paired asset: ' + path.name)
 PY
-    mkdir -p "$source_dir/manager/app/src/main/jniLibs/$abi"
-    cp "$daemon" "$source_dir/manager/app/src/main/jniLibs/$abi/libksud.so"
+    mkdir -p "$source_dir/manager/$app_module/src/main/jniLibs/$abi"
+    cp "$daemon" "$source_dir/manager/$app_module/src/main/jniLibs/$abi/libksud.so"
   )
 done

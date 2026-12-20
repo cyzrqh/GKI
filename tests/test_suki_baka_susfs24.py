@@ -86,6 +86,18 @@ class ManagerSusfs24Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'native root gate'):
             compat.dispatch_with_priority(self.root, SUKI_DISPATCH.replace(' && current_uid().val == 0', ''), 'SukiSU')
 
+    def test_bakasu_inline_uid_check_requires_root_on_the_same_dispatch(self):
+        gate = BAKA_GATE.replace('    if (ksu_get_uid_t(current_uid()) != 0)\n        return 0;\n', '')
+        guarded = gate.replace('SUSFS_MAGIC)', 'SUSFS_MAGIC && ksu_get_uid_t(current_uid()) == 0)')
+        self.source('kernel/supercall/supercall.c', guarded)
+        updated = compat.dispatch_with_priority(self.root, BAKA_DISPATCH, 'BakaSU')
+        self.assertEqual(updated, compat.dispatch_with_priority(self.root, updated, 'BakaSU'))
+        for unsafe in (gate, guarded.replace('&&', '||'), guarded.replace('== 0', '!= 0'),
+                       guarded.replace('current_uid()', 'current_euid()')):
+            with self.subTest(gate=unsafe), self.assertRaisesRegex(ValueError, 'native root gate'):
+                self.source('kernel/supercall/supercall.c', unsafe)
+                compat.dispatch_with_priority(self.root, BAKA_DISPATCH, 'BakaSU')
+
     def test_refresh_runs_after_each_reviewed_bakasu_package_scan(self):
         header = '#include "klog.h" // IWYU pragma: keep\n\n'
         one = 'void scan(void) {\n        track_throne(0);\n}\n'

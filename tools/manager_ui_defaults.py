@@ -6,11 +6,14 @@ from pathlib import Path
 import re
 
 from manager_variants import MANAGERS, manager_profile
+from bakasu_layout import phone_module
 
 
 def plan_defaults(source: Path, variant: str) -> dict[Path, str]:
     manager_profile(variant)
-    java = source / 'manager/app/src/main/java'
+    split_baka = variant == 'BakaSU' and phone_module(source) == 'mobile'
+    main = source / 'manager' / ('common' if split_baka else 'app') / 'src/main'
+    java = main / 'java'
     if java.is_symlink() or not java.is_dir():
         raise ValueError('Missing native manager Kotlin source')
     changes = {}
@@ -22,6 +25,20 @@ def plan_defaults(source: Path, variant: str) -> dict[Path, str]:
         # those exact bytes while editing only the recognized ASCII settings.
         original = path.read_text(encoding='utf-8', errors='surrogateescape')
         text = original
+        if split_baka:
+            # DataStore migrated these switches out of SharedPreferences.
+            # Respect explicit values and keep module updates independent.
+            if path.name == 'SettingsMigration.kt':
+                migrated = re.compile(r'(check(?:Manager|Beta)Update = this\["check_(?:beta_)?update"\]'
+                                      r' as\? Boolean \?: )(?:true|false)(,)')
+                text, count = migrated.subn(r'\1false\2', text)
+                if count != 2:
+                    raise ValueError('Review BakaSU update settings migration')
+                observed += count
+            if path.name in ('SettingsPlatformRepository.kt', 'ModuleViewModel.kt'):
+                text = text.replace('it.checkModuleUpdate ?: it.checkManagerUpdate', 'it.checkModuleUpdate ?: true')
+            if path.name == 'SettingsPlatformRepository.kt':
+                text = text.replace('return current.checkManagerUpdate\n', 'return true\n')
         # BakaSU migrated module preferences from the manager preference.
         # Decouple that legacy fallback BEFORE changing manager defaults, so
         # turning manager checks off never turns module checks off as well.
@@ -49,7 +66,7 @@ def plan_defaults(source: Path, variant: str) -> dict[Path, str]:
             changes[path] = text
     if not observed:
         raise ValueError('Review changed upstream manager update settings; no known preference was found')
-    resources = source / 'manager/app/src/main/res'
+    resources = main / 'res'
     for path in resources.glob('values-zh*/strings.xml'):
         original = path.read_text(encoding='utf-8')
         text = original.replace('加载仅本次开机有效；嵌入会保存模块与参数，并在重启后自动加载。',

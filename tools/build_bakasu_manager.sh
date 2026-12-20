@@ -27,8 +27,9 @@ source_dir="$(cd "$source_dir" && pwd -P)"
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd -P)"
 manager_dir="$source_dir/manager"
+app_module=$(python3 "$build_tools/bakasu_layout.py" "$source_dir")
 python3 "$build_tools/manager_ui_defaults.py" --source "$source_dir" --variant BakaSU
-for required in userspace/ksud/Cargo.toml userspace/ksud/Cargo.lock userspace/ksuinit/Cargo.toml userspace/ksuinit/Cargo.lock .github/scripts/setup-rust-build.sh manager/gradlew manager/app/build.gradle.kts; do
+for required in userspace/ksud/Cargo.toml userspace/ksud/Cargo.lock userspace/ksuinit/Cargo.toml userspace/ksuinit/Cargo.lock .github/scripts/setup-rust-build.sh manager/gradlew "manager/$app_module/build.gradle.kts"; do
   [ -f "$source_dir/$required" ] || { echo "Missing BakaSU build source: $required" >&2; exit 1; }
 done
 : "${ANDROID_HOME:?ANDROID_HOME must point to the prepared Android SDK}"
@@ -87,12 +88,18 @@ bash ./gradlew --no-daemon --stacktrace --build-cache spotlessCheck -PKSU_PACKAG
 )
 
 # Keep the complete official ABI/split configuration.
-python3 - "$manager_dir/app/build.gradle.kts" <<'PY'
+python3 - "$manager_dir/$app_module/build.gradle.kts" <<'PY'
 from pathlib import Path
 import re
 import sys
-path = Path(sys.argv[1])
+app = Path(sys.argv[1])
+mobile = app.parent.name == 'mobile'
+path = app.parents[1] / 'build.gradle.kts' if mobile else app
 text = path.read_text(encoding='utf-8')
+if mobile and (path.is_symlink() or 'val device = project.name' not in text
+               or 'applicationId = rootProject.extra["managerPackageName"] as String' not in text
+               or re.search(r'\b(?:apksign|signingConfig|signingConfigs)\b', text)):
+    raise SystemExit('Review the BakaSU shared application configuration.')
 # AGP takes release ABI selection from the original splits block. Its second
 # defaultConfig filter conflicts with splits; keep every split and universal
 # output, and preserve the original filter for debug builds.
@@ -105,7 +112,16 @@ if (len(matches) != 1 or len(splits) != 1 or text.count('isUniversalApk = true')
         or set(re.findall(r'"([A-Za-z0-9_-]+)"', matches[0][1]))
            != set(re.findall(r'"([A-Za-z0-9_-]+)"', splits[0][1]))):
     raise SystemExit('Review the original BakaSU full-ABI split configuration.')
-text = pattern.sub(lambda m: 'if (!isReleaseTask) { ' + m[0] + ' }', text, count=1)
+condition = '!isReleaseTask || device != "mobile"' if mobile else '!isReleaseTask'
+text = pattern.sub(lambda m: 'if (' + condition + ') { ' + m[0] + ' }', text, count=1)
+if mobile:
+    # The new shared plugin overrides AGP's default unsigned file suffix.
+    suffix = '$abiSegment-${variant.buildType}.apk'
+    if text.count(suffix) != 1:
+        raise SystemExit('Review the official BakaSU phone output name.')
+    suffix_flag = '${if (device == "mobile" && variant.buildType == "release") "-unsigned" else ""}'
+    shared = text.replace(suffix, suffix.removesuffix('.apk') + suffix_flag + '.apk')
+    text = app.read_text(encoding='utf-8')
 # Without defaultConfig NDK filters AGP also puts dependency-only x86 JNI
 # libraries in the universal APK. Apply the original ABI selection to native
 # packaging as well, retaining all four source-declared architectures.
@@ -131,11 +147,16 @@ if len(fields) != len(expected) or dict(fields) != expected:
 text = plugin.sub('', config.sub('', text, count=1), count=1)
 if re.search(r'\b(?:apksign|signingConfig|signingConfigs)\b', text):
     raise SystemExit('Additional source signing configuration requires review.')
-release = re.compile(r'^([ \t]*)release[ \t]*\{[ \t]*$', re.M)
+release = re.compile(r'^[ \t]*buildTypes\.named\("release"\) \{' if mobile
+                     else r'^([ \t]*)release[ \t]*\{[ \t]*$', re.M)
 if len(list(release.finditer(text))) != 1:
     raise SystemExit('Expected one release build type to keep unsigned.')
-text = release.sub(lambda m: m.group(0) + '\n' + m.group(1) + '    signingConfig = null', text, count=1)
-path.write_text(text, encoding='utf-8')
+if mobile:
+    text = release.sub(lambda m: m[0] + ' signingConfig = null;', text, count=1)
+    path.write_text(shared, encoding='utf-8')
+else:
+    text = release.sub(lambda m: m.group(0) + '\n' + m.group(1) + '    signingConfig = null', text, count=1)
+app.write_text(text, encoding='utf-8')
 print('Official APK architecture configuration preserved')
 print('Release signing: separate workflow step')
 PY
@@ -144,9 +165,9 @@ bash "$build_tools/build_manager_native.sh" "$source_dir"
 
 cd "$manager_dir"
 echo 'Building the complete official-ABI release APK; signing is handled by the caller.'
-bash ./gradlew --no-daemon --stacktrace --build-cache assembleRelease -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"
+bash ./gradlew --no-daemon --stacktrace --build-cache ":$app_module:assembleRelease" -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"
 
-python3 - "$manager_dir/app/build/outputs/apk/release" "$output_dir" "$build_tools" <<'PY'
+python3 - "$manager_dir/$app_module/build/outputs/apk/release" "$output_dir" "$build_tools" <<'PY'
 from pathlib import Path
 import json
 import os

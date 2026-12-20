@@ -24,6 +24,7 @@ run-name: 自动预编译管理器 APK
     - tools/additional_manager_kpm.py
     - tools/additional_manager_kpm_ui.py
     - tools/apk_manifest.py
+    - tools/bakasu_layout.py
     - tools/build_additional_manager.sh
     - tools/build_bakasu_manager.sh
     - tools/build_fina_manager.py

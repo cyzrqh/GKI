@@ -15,6 +15,7 @@ import subprocess
 import uuid
 
 from snapshot_ksu_source import temporary_directory
+from bakasu_layout import SETTINGS, split_path, split_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'Baka-SU/BakaSU'
@@ -46,6 +47,8 @@ NATIVE_BUILD_INPUTS = {
         '98d509843b302bc0373522e9ca1b47bf0c1c4d4b15c0b5c376ecd1d7cf710ebc',
         # 7752a11d also falls back to a linker that accepts -z noseparate-code.
         '86be6735175758bafd98f176a483cde7c0e8952e7cd00b0f1e982c1770812ed6',
+        # BakaSU v1.0.0 probes linker support for contiguous segments on ARM.
+        '04807bdeacf2c7fb64a5fd6fd6f505f2c0aac8c9f91dd155ba569a3fdb464fef',
     ),
 }
 NATIVE_BUILD_OUTPUTS = frozenset((
@@ -391,15 +394,33 @@ def changes(source: Path, scope: tuple[str, ...]) -> set[str]:
     return modified
 
 
+def split_manager_port(manifest: dict, patch: bytes) -> tuple[dict, bytes]:
+    """Relocate only the path headers of the already verified patch."""
+    files = [{**item, 'path': split_path(item['path'])} for item in manifest['files']]
+    if len({item['path'] for item in files}) != len(files):
+        raise KpmPortError('Duplicate split BakaSU patch destination')
+    headers = re.compile(rb'^(?:diff --git |--- |[+]{3} ).*$', re.M)
+    paths = re.compile(rb'(?<=[ab]/)manager/app/src/main/\S+')
+    def rewrite(line):
+        return paths.sub(lambda match: split_path(match[0].decode()).encode(), line[0])
+    mapped = headers.sub(rewrite, patch)
+    validate_patch(mapped, files)
+    return {**manifest, 'files': files}, mapped
+
+
 def expected_port(source: Path, reference: str, manifest: dict, patch: bytes) -> tuple[dict, dict]:
+    if split_settings(head_file(source, reference, SETTINGS)):
+        manifest, patch = split_manager_port(manifest, patch)
     before = {}
     with temporary_directory(source.parent, '.bakasu-kpm-proof-') as scratch:
         git(scratch, 'init', '-q')
         for item in manifest['files']:
             name = item['path']
             data = head_file(source, reference, name)
-            if (item['kind'] == 'new') != (data is None):
-                raise KpmPortError('BakaSU KPM port overlaps an upstream feature; review before updating')
+            if item['kind'] == 'new' and data is not None:
+                raise KpmPortError('BakaSU KPM port overlaps an upstream feature: ' + name)
+            if item['kind'] == 'update' and data is None:
+                raise KpmPortError('Missing BakaSU source required by the KPM patch: ' + name)
             before[name] = data
             if data is not None:
                 destination = scratch / name
@@ -449,16 +470,16 @@ OLD_TAB_WIDTH = 'minWidth = 76.dp'
 NEW_TAB_WIDTH = 'minWidth = if (destinations.size > 4) 56.dp else 76.dp'
 
 
-def resolve_superseded_navigation_bar(checkout: Path) -> bool:
+def resolve_superseded_navigation_bar(checkout: Path, navigation: str = NAVIGATION_BAR) -> bool:
     """Keep upstream's FloatingNavigationBar delegation when inline minWidth was removed."""
     unmerged = [item.decode('utf-8') for item in git(
         checkout, 'diff', '--name-only', '--diff-filter=U', '-z').split(b'\0') if item]
-    if unmerged != [NAVIGATION_BAR]:
+    if unmerged != [navigation]:
         return False
-    official = os.fsdecode(git(checkout, 'show', 'HEAD:' + NAVIGATION_BAR))
+    official = os.fsdecode(git(checkout, 'show', 'HEAD:' + navigation))
     if 'FloatingNavigationBar(\n' not in official or 'FloatingBottomBarItem(' in official:
         return False
-    target = safe_path(checkout, NAVIGATION_BAR)
+    target = safe_path(checkout, navigation)
     text = target.read_text(encoding='utf-8')
     conflict = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
                           r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
@@ -471,8 +492,41 @@ def resolve_superseded_navigation_bar(checkout: Path) -> bool:
             or text[:matches[0].start()] + ours + text[matches[0].end():] != official):
         return False
     target.write_bytes(official.encode('utf-8'))
-    git(checkout, 'add', '--', NAVIGATION_BAR)
+    git(checkout, 'add', '--', navigation)
     return True
+
+
+def resolve_parallel_additions(checkout: Path) -> None:
+    """Join only the two reviewed insertions at empty upstream boundaries."""
+    rules = {
+        'kernel/Kbuild': ('kernelsu-objs += policy/uid_policy.o\n',
+                          '0ab9aae1c18dd96bd9b5e2e7ce1a9a9e48c76cbcb1a980783cb825ce47c6922e'),
+        'manager/common/src/main/java/org/bakasu/bakasu/di/AppModules.kt': (
+            'import org.bakasu.bakasu.domain.usecase.UpdateAppPreferencesUseCase\n',
+            '15114fb654f506380d24db8706170348cecf53123360ab9b760261de911d4dae'),
+    }
+    pending = git(checkout, 'diff', '--name-only', '--diff-filter=U', '-z').decode().split('\0')
+    for name in pending:
+        if name not in rules:
+            continue
+        target = safe_path(checkout, name)
+        text = regular(target, MAX_FILE).decode()
+        conflicts = list(re.finditer(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
+                                     r'^=======\n(.*?)^>>>>>>> [^\n]*\n', text, re.M | re.S))
+        if len(conflicts) != 1:
+            continue
+        conflict = conflicts[0]
+        ours, base, addition = conflict.groups()
+        if base or (ours, digest(addition.encode())) != rules[name]:
+            continue
+        # Kotlin imports are sorted. Kbuild keeps the new policy object first.
+        replacement = addition + ours if name.endswith('.kt') else ours + addition
+        updated = text[:conflict.start()] + replacement + text[conflict.end():]
+        if updated.count(ours) != 1 or updated.count(addition) != 1 or re.search(
+                r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+            continue
+        target.write_bytes(updated.encode())
+        git(checkout, 'add', '--', name)
 
 
 def merge_port(source: Path, reference: str, manifest: dict, patch: bytes) -> dict:
@@ -506,12 +560,16 @@ def merge_port(source: Path, reference: str, manifest: dict, patch: bytes) -> di
                 raise KpmPortError('Reviewed BakaSU KPM base differs from its Git blob identity')
         applied = git(checkout, '-c', 'merge.conflictStyle=diff3', 'apply', '--3way',
                       '--whitespace=nowarn', str(prepared), check=False)[0]
-        nav_superseded = bool(applied and resolve_superseded_navigation_bar(checkout))
-        if (applied and not nav_superseded) or git(checkout, 'ls-files', '--unmerged').strip():
+        expected = {item['path'] for item in manifest['files']}
+        navigation = split_path(NAVIGATION_BAR) if split_path(NAVIGATION_BAR) in expected else NAVIGATION_BAR
+        conflicts = git(checkout, 'ls-files', '--unmerged').strip()
+        if conflicts:
+            resolve_parallel_additions(checkout)
+        nav_superseded = bool(conflicts and resolve_superseded_navigation_bar(checkout, navigation))
+        if (applied and not conflicts) or git(checkout, 'ls-files', '--unmerged').strip():
             raise KpmPortError('BakaSU KPM changes conflict with upstream source; no source was changed')
         paths = {item for item in os.fsdecode(git(checkout, 'diff', '--name-only', 'HEAD', '-z')).split('\0') if item}
-        expected = {item['path'] for item in manifest['files']}
-        expected_changed = expected - ({NAVIGATION_BAR} if nav_superseded else set())
+        expected_changed = expected - ({navigation} if nav_superseded else set())
         if paths != expected_changed or git(checkout, 'diff', '--summary', 'HEAD', '--', *sorted(
                 item['path'] for item in manifest['files'] if item['kind'] == 'update')).strip():
             raise KpmPortError('BakaSU KPM merge changed paths or modes outside its reviewed port')

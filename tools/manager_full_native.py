@@ -12,6 +12,7 @@ import zipfile
 
 from manager_lkm_jobs import KMIS
 from manager_variants import MANAGERS, selected_variant
+from bakasu_layout import phone_module
 from prepare_manager_lkm import public_identity, locked_ddk, read_json, selected_source
 from snapshot_ksu_source import git
 
@@ -24,7 +25,9 @@ ABIS = {'arm64-v8a': ('aarch64', 'aarch64-linux-android', 183),
 def official_abis(source: Path) -> tuple[str, ...]:
     """Read frozen upstream declarations, never our rewritten Gradle worktree."""
     values = set()
-    for name in ('manager/build.gradle.kts', 'manager/app/build.gradle.kts'):
+    module = phone_module(source)
+    modules = ('common', 'mobile') if module == 'mobile' else ('app',)
+    for name in ('manager/build.gradle.kts', *(f'manager/{item}/build.gradle.kts' for item in modules)):
         original = git(source, 'show', 'HEAD:' + name)
         for body in re.findall(r'\babiFilters\s*(?:\+=\s*listOf)?\s*\(([^)]*)\)', original):
             items = re.findall(r'"([A-Za-z0-9_-]+)"', body)
@@ -230,7 +233,7 @@ def verify_apk(source: Path, apk: Path, *, expected_abis: tuple[str, ...] | None
                     raise ValueError('Packaged daemon lost an official or paired native asset: ' + abi + '/' + path.name)
             # Every native JNI input that upstream builds/copies must survive
             # packaging, including FinaSU's original extra engines.
-            jni = source / 'manager/app/src/main/jniLibs' / abi
+            jni = source / 'manager' / phone_module(source) / 'src/main/jniLibs' / abi
             for path in jni.rglob('*.so'):
                 member = 'lib/' + abi + '/' + path.name
                 if member not in names:

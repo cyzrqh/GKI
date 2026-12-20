@@ -6,6 +6,7 @@ import re
 from additional_manager_kpm import template_files
 from additional_manager_kpm_ui import render_kpm_templates
 from configure_bakasu_manager_notice import read_source
+from bakasu_layout import phone_module, split_path
 
 NAMESPACE = 'org.bakasu.bakasu'
 JAVA = 'manager/app/src/main/java/' + NAMESPACE.replace('.', '/')
@@ -30,12 +31,16 @@ def configure(source: Path):
     if not re.search(r'(?m)^REPO_NAME\s*:=\s*(?:BakaSU|ReSukiSU)\s*$', kbuild):
         raise ValueError('Expected native BakaSU source')
     original = template_files()[SCREEN]
-    path, _, current, _ = read_source(source, SCREEN)
+    mobile = phone_module(source) == 'mobile'
+    path, _, current, _ = read_source(source, split_path(SCREEN) if mobile else SCREEN)
     if current not in (original, WRAPPER):
         raise ValueError('Review changed BakaSU KPM page before replacing its presentation')
     # BakaSU's native MaterialExpressiveTheme already owns its dynamic/dark palette.
     generated = render_kpm_templates(NAMESPACE, 'bakasu', theme_api='material3')
-    plan = {path: WRAPPER, **{source / JAVA / 'ui/kpm' / name: text for name, text in generated.items()}}
+    directory = JAVA + '/ui/kpm/'
+    if mobile:
+        directory = split_path(directory)
+    plan = {path: WRAPPER, **{source / directory / name: text for name, text in generated.items()}}
     for target in plan:
         if any(p.is_symlink() for p in (target, *target.parents) if p != source):
             raise ValueError('Refusing a linked BakaSU UI output')

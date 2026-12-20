@@ -108,12 +108,14 @@ def dispatch_with_priority(source: Path, text: str, variant: str) -> str:
             raise ValueError('SukiSU no longer routes SUSFS commands through its native root gate')
     else:
         supercall = strip_comments_and_literals(read(source, 'kernel/supercall/supercall.c'))
-        route = re.search(r'if\s*\(magic2\s*==\s*SUSFS_MAGIC\)\s*\{\s*return ksu_handle_susfs_cmd\(cmd, arg\);',
-                          supercall)
+        # BakaSU v1.0.0 moved the same UID check into the dispatch condition.
+        route = re.search(r'if\s*\(magic2\s*==\s*SUSFS_MAGIC'
+                          r'(?P<inline>\s*&&\s*ksu_get_uid_t\(current_uid\(\)\)\s*==\s*0)?\)'
+                          r'\s*\{\s*return ksu_handle_susfs_cmd\(cmd, arg\);', supercall)
         switch = re.search(r'int\s+ksu_handle_susfs_cmd\(unsigned int cmd, void __user \*\*arg\)'
                            r'\s*\{\s*switch\s*\(cmd\)\s*\{', before)
-        if (not route or not re.search(r'if\s*\(ksu_get_uid_t\(current_uid\(\)\)\s*!=\s*0\)\s*return 0;',
-                                       supercall[:route.start()])
+        if (not route or (not route['inline'] and not re.search(
+                r'if\s*\(ksu_get_uid_t\(current_uid\(\)\)\s*!=\s*0\)\s*return 0;', supercall[:route.start()]))
                 or not switch or not in_switch(before[switch.end():])):
             raise ValueError('BakaSU no longer routes SUSFS commands through its native root gate')
     # A plain switch case works for both managers and the shared optional-API

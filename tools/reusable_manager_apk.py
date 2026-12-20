@@ -30,6 +30,7 @@ RECIPE_INPUTS = (
     'config/bakasu-kpm-port.json', 'config/manager-ddk-images.json',
     'tools/additional_manager_jobs.py', 'tools/additional_manager_kpm.py',
     'tools/additional_manager_kpm_ui.py', 'tools/apk_manifest.py',
+    'tools/bakasu_layout.py',
     'tools/build_additional_manager.sh', 'tools/build_bakasu_manager.sh',
     'tools/build_fina_manager.py', 'tools/build_manager_extras.sh',
     'tools/build_manager_extras_container.sh', 'tools/build_manager_native.sh',

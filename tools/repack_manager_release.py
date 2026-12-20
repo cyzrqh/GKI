@@ -10,6 +10,7 @@ import tempfile
 import zipfile
 
 from manager_full_native import publication_abis, verify_apk
+from bakasu_layout import phone_module
 
 
 def upstream_repacker(source: Path):
@@ -55,7 +56,8 @@ def split_filename(apk: Path, abis: tuple[str, ...], variant: str) -> Path:
 def repack_release(source: Path, apk: Path, variant: str) -> Path:
     source = source.resolve(strict=True)
     apk = apk.resolve(strict=True)
-    release = source / 'manager/app/build/outputs/apk/release'
+    module = phone_module(source) if variant == 'BakaSU' else 'app'
+    release = source / 'manager' / module / 'build/outputs/apk/release'
     if not apk.is_relative_to(release) or apk.suffix != '.apk':
         raise ValueError('Expected the selected source release APK')
     abis = publication_abis(source, variant)

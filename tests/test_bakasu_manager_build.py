@@ -38,7 +38,7 @@ class BakasuManagerSourceTests(unittest.TestCase):
         self.directory.mkdir()
         self.addCleanup(shutil.rmtree, self.directory)
         self.gradle = self.directory / 'build.gradle.kts'
-        self.transform = snippet('python3 - "$manager_dir/app/build.gradle.kts"')
+        self.transform = snippet('python3 - "$manager_dir/$app_module/build.gradle.kts"')
         self.source = '''plugins {
     alias(libs.plugins.agp.app)
     alias(libs.plugins.lsplugin.apksign)
@@ -74,6 +74,27 @@ base { archivesName.set("BakaSU_${managerVersionName}_$managerVersionCode") }
         self.gradle.write_text(source, encoding='utf-8')
         return subprocess.run([sys.executable, '-c', self.transform, str(self.gradle)],
                               capture_output=True, text=True, check=False)
+
+    def test_mobile_task_keeps_shared_abi_selection_and_disables_only_mobile_signing(self):
+        root = self.gradle
+        self.gradle = self.directory / 'mobile/build.gradle.kts'
+        self.gradle.parent.mkdir()
+        plugins, android = self.source.split('android {', 1)
+        mobile = plugins + 'android {\n    buildTypes.named("release") { proguardFiles("proguard-rules.pro") }\n}\n'
+        shared = ('val device = project.name\napplicationId = rootProject.extra["managerPackageName"] as String\n'
+                  'android {' + android + 'output.outputFileName.set("BakaSU_$abiSegment-${variant.buildType}.apk")\n')
+        root.write_text(shared, encoding='utf-8')
+        self.assertNotEqual(0, self.transform_source(mobile.replace('KEY_ALIAS', 'BAD_ALIAS')).returncode)
+        self.assertEqual(shared, root.read_text(encoding='utf-8'))
+        result = self.transform_source(mobile)
+        self.assertEqual(0, result.returncode, result.stderr)
+        output = self.gradle.read_text(encoding='utf-8')
+        self.assertIn('signingConfig = null', output)
+        self.assertNotIn('apksign', output)
+        self.assertIn('proguardFiles("proguard-rules.pro")', output)
+        self.assertIn('device != "mobile"', root.read_text(encoding='utf-8'))
+        self.assertIn('variant.buildType == "release") "-unsigned"', root.read_text(encoding='utf-8'))
+        self.assertFalse((self.directory / 'wear').exists())
 
     def test_unsigned_universal_apk_keeps_original_version_and_all_splits(self):
         result = self.transform_source(self.source)
@@ -112,7 +133,7 @@ base { archivesName.set("BakaSU_${managerVersionName}_$managerVersionCode") }
 
     def test_separate_crates_use_nightly_and_the_same_package_in_daemon_and_apk(self):
         self.assertIn('export KSU_PACKAGE_NAME=com.resukisu.resukisu', SCRIPT)
-        self.assertIn('assembleRelease -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"', SCRIPT)
+        self.assertIn('":$app_module:assembleRelease" -PKSU_PACKAGE_NAME="$KSU_PACKAGE_NAME"', SCRIPT)
         self.assertIn('bash "$build_tools/build_manager_native.sh" "$source_dir"', SCRIPT)
         self.assertNotIn('for required in Cargo.toml', SCRIPT)
         self.assertNotIn('curl ', SCRIPT)
@@ -175,7 +196,7 @@ class BakasuManagerArtifactTests(unittest.TestCase):
                          'lib/arm64-v8a/libkernelsu.so': b'jni fixture',
                          'lib/arm64-v8a/libadbroot.so': b'adbroot fixture'}
         self.write_apk()
-        self.inspect = snippet('python3 - "$manager_dir/app/build/outputs/apk/release" "$output_dir" "$build_tools"')
+        self.inspect = snippet('python3 - "$manager_dir/$app_module/build/outputs/apk/release" "$output_dir" "$build_tools"')
         self.badging = "package: name='com.resukisu.resukisu' versionCode='35252' versionName='v4.2.0-rc3'\n"
 
     def write_apk(self, contents=None):

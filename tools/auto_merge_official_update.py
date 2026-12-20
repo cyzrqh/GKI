@@ -23,7 +23,7 @@ from resolve_build_sources import SourceResolutionError
 from snapshot_ksu_source import temporary_directory
 from upstream_pr_guard import (BRANCH, HEADS_MARKER_PATTERN, NoRedirect, GuardError,
                                _owned_pr, validate_base, validate_repository)
-from verify_manager_update import (APPROVED_PATH, ManagerUpdateError, render_report,
+from verify_manager_update import (APPROVED_PATH, ManagerUpdateError, render_report, require_frozen_nova, changed_pins,
                                    validate_approved_changes, validate_manager_snapshot)
 from manager_variants import MANAGERS
 
@@ -281,7 +281,7 @@ def approved_manager_report(path, report):
 
 
 def sync(repository: str, number: int, base: str, api, *, source_cache: Path | None = None,
-         compatibility_report: Path | None = None) -> dict:
+         compatibility_report: Path | None = None, sukisu_deferred=False) -> dict:
     validate_repository(repository)
     validate_base(base)
     if type(number) is not int or number < 1:
@@ -376,6 +376,8 @@ def sync(repository: str, number: int, base: str, api, *, source_cache: Path | N
     if 'data/upstream-candidates.json' in pr_files:
         candidate = document('data/upstream-candidates.json', head)
         previous = document('data/upstream-candidates.json', current_base, missing=True)
+        if sukisu_deferred:
+            require_frozen_nova(previous and previous['sources'], candidate['sources'])
         managers_changed = manager_sources_changed(previous, candidate)
     pins_changed = False
     if pr_files.keys() & {PROFILE, MANAGER_PINS}:
@@ -395,6 +397,9 @@ def sync(repository: str, number: int, base: str, api, *, source_cache: Path | N
             old_pins = configured_pins(document(PROFILE, current_base), document(MANAGER_PINS, current_base))
             new_pins = (configured_pins(document(PROFILE, head), document(MANAGER_PINS, head))
                         if pins_changed else old_pins)
+            if sukisu_deferred and (channels['SukiSU'] != new_channels['SukiSU']
+                                    or 'SukiSU' in changed_pins(old_pins, new_pins)):
+                raise MergeError('Deferred SukiSU-Nova channels and their build pins must stay unchanged')
             report = validate_approved_changes(channels, new_channels, observation['sources'] if observation else None,
                 cache=source_cache or Path.cwd() / '.gki-manager-compatibility',
                 before_pins=old_pins, proposed_pins=new_pins)
@@ -404,6 +409,8 @@ def sync(repository: str, number: int, base: str, api, *, source_cache: Path | N
     elif APPROVED_PATH in pr_files:
         raise MergeError('Initialize the approved manager manifest on the default branch first')
     elif managers_changed or pins_changed:
+        if sukisu_deferred:
+            raise MergeError('Cannot isolate a deferred manager without the approved manager manifest')
         from update_susfs_sources import configured_pins
         candidate = candidate or document('data/upstream-candidates.json', head)
         previous = previous or document('data/upstream-candidates.json', current_base, missing=True)
@@ -449,7 +456,8 @@ def main(argv=None) -> int:
         repository = os.environ.get('GITHUB_REPOSITORY', '')
         api = GitHub(repository, os.environ.get('GH_TOKEN', ''))
         result = sync(repository, args.pull_request, args.base, api, source_cache=args.source_cache,
-                      compatibility_report=args.compatibility_report)
+                      compatibility_report=args.compatibility_report,
+                      sukisu_deferred=os.environ.get('SUKISU_DEFERRED') == 'true')
         if args.github_output:
             with args.github_output.open('a', encoding='utf-8', newline='\n') as stream:
                 for key, value in result.items():

@@ -135,7 +135,7 @@ if deferred:
 digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
     output.write(f"has_updates={str(changed).lower()}\\nheads_marker=<!-- gki-official-heads:sha256={digest} -->\\n")
-    output.write(f"partial_failure={str(deferred or not (official_ok and catalog_ok and susfs_ok and oplus_ok)).lower()}\\n")
+    output.write(f"partial_failure={str(not (official_ok and catalog_ok and susfs_ok and oplus_ok)).lower()}\\n")
 PY
 '''},
             {'name': '恢复管理器版本号的官方 Git 历史', 'uses': 'actions/cache/restore@v5',
@@ -167,8 +167,9 @@ PY
                       'key': 'gki-manager-compatibility-v1-${{ github.run_id }}-${{ github.run_attempt }}',
                       'restore-keys': 'gki-manager-compatibility-v1-'}},
             {'name': '分别验证管理器版本并保留已有可用版本', 'id': 'manager-approval',
-             'if': MANUAL_SYNC + " && steps.official.outcome == 'success' && steps.official.outputs.sukisu_deferred != 'true' && steps.prepare-sources.outputs.official_result != 'failure'",
-             'env': {'GH_TOKEN': '${{ github.token }}'},
+             'if': MANUAL_SYNC + " && steps.official.outcome == 'success' && steps.prepare-sources.outputs.official_result != 'failure'",
+             'env': {'GH_TOKEN': '${{ github.token }}',
+                     'SUKISU_DEFERRED': '${{ steps.official.outputs.sukisu_deferred }}'},
              'run': '''python3 tools/verify_manager_update.py --root . --sources data/upstream-candidates.json \\
   --source-cache "$RUNNER_TEMP/gki-manager-compatibility" \\
   --compatibility-report "$RUNNER_TEMP/manager-compatibility.json"
@@ -209,7 +210,7 @@ susfs_ok = os.environ['SUSFS_RESULT'] == 'success'
 oplus_ok = os.environ['OPLUS_RESULT'] == 'success'
 official_status = '检查完成' if official_ok else '检查失败，未确认有无更新'
 if os.environ.get('SUKISU_DEFERRED') == 'true' and official_ok:
-    official_status = 'SukiSU-Nova 暂不可用，保留上次记录，待重新检查后才能同步。其余来源已检查'
+    official_status = 'SukiSU-Nova 暂不可用，保留其原记录和配套版本。其余来源已检查，可单独同步'
 status = ('管理器/SUSFS 官方源：' + official_status +
           '；Android GKI：' + ('检查完成' if catalog_ok else '检查失败，未确认有无更新') +
           '；SUSFS 构建来源：' + ('检查完成' if susfs_ok else '检查失败，未确认有无更新') +
@@ -264,6 +265,7 @@ PY
             {'name': '复核候选提交并执行手动同步', 'id': 'sync',
              'if': MANUAL_SYNC + " && steps.update.outputs.has_updates == 'true' && steps.probe.outputs.partial_failure != 'true' && steps.prepare-sources.outputs.partial_failure != 'true' && (steps.pr.outputs.pull-request-number != '' || steps.guard.outputs.already_pending == 'true')",
              'env': {'GH_TOKEN': '${{ secrets.UPSTREAM_SYNC_TOKEN }}',
+                     'SUKISU_DEFERRED': '${{ steps.official.outputs.sukisu_deferred }}',
                      'CREATED_PR_NUMBER': '${{ steps.pr.outputs.pull-request-number }}',
                      'EXISTING_PR_URL': '${{ steps.guard.outputs.pull_request_url }}',
                      'DEFAULT_BRANCH': '${{ github.event.repository.default_branch }}'},
@@ -281,15 +283,18 @@ python3 tools/auto_merge_official_update.py --pull-request "$number" --base "$DE
              'if': "always() && !cancelled() && steps.update.outcome == 'success' && steps.sync.outputs.merged != 'true' && (steps.pr.outputs.pull-request-number != '' || steps.guard.outputs.already_pending == 'true')",
              'env': {'GH_TOKEN': '${{ github.token }}',
                      'PR_REFERENCE': '${{ steps.pr.outputs.pull-request-number || steps.guard.outputs.pull_request_url }}',
+                     'PREVIOUS_PRS': '${{ steps.guard.outputs.previous_pr_numbers }}',
                      'NOTICE_STATE': 'pending',
                      'DEFAULT_BRANCH': '${{ github.event.repository.default_branch }}'},
              'run': '''python3 tools/notify_official_sync.py --report "$RUNNER_TEMP/official-sync-report.json" \\
-  --pull-request "$PR_REFERENCE" --state "$NOTICE_STATE" --base "$DEFAULT_BRANCH"
+  --pull-request "$PR_REFERENCE" --state "$NOTICE_STATE" --base "$DEFAULT_BRANCH" \\
+  --previous-prs "$PREVIOUS_PRS" --summary-output "$RUNNER_TEMP/new-official-notices.md"
 '''},
             {'name': '记录检查结果',
              'if': 'always() && !cancelled()',
              'env': {'PR_URL': '${{ steps.sync.outputs.pull_request_url || steps.pr.outputs.pull-request-url }}',
                      'SYNC_MERGED': '${{ steps.sync.outputs.merged }}',
+                     'REQUESTED_OPERATION': '${{ inputs.operation }}',
                      'SYNC_COMMIT': '${{ steps.sync.outputs.merge_commit }}',
                      'HAS_UPDATES': '${{ steps.update.outputs.has_updates || steps.probe.outputs.has_updates }}',
                      'PENDING_MANAGERS': '${{ steps.manager-approval.outputs.pending_slots }}',
@@ -313,9 +318,11 @@ elif [ "$HAS_UPDATES" = true ]; then
   echo '已发现官方更新；请查看待同步 PR，或检查分支归属、令牌及 PR 步骤。' >> "$GITHUB_STEP_SUMMARY"
 fi
 if [ "$SUKISU_DEFERRED" = true ]; then
-  echo 'SukiSU-Nova 官方源暂不可用。本次仅保留上次记录，待重新检查后才能合并同步。' >> "$GITHUB_STEP_SUMMARY"
+  echo 'SukiSU-Nova 官方源暂不可用。本次保留其原记录、配套版本和 SUSFS 引用，其余来源独立处理。' >> "$GITHUB_STEP_SUMMARY"
 fi
-if [ -f "$RUNNER_TEMP/official-sync-report.md" ]; then
+if [ -f "$RUNNER_TEMP/new-official-notices.md" ]; then
+  cat "$RUNNER_TEMP/new-official-notices.md" >> "$GITHUB_STEP_SUMMARY"
+elif [ -f "$RUNNER_TEMP/official-sync-report.md" ]; then
   printf '\\n' >> "$GITHUB_STEP_SUMMARY"
   cat "$RUNNER_TEMP/official-sync-report.md" >> "$GITHUB_STEP_SUMMARY"
 fi
@@ -332,6 +339,10 @@ if [ -f "$RUNNER_TEMP/source-preparation.md" ]; then
 fi
 if [ "$OFFICIAL_RESULT" != success ] || [ "$CATALOG_RESULT" != success ] || [ "$SUSFS_RESULT" != success ] || [ "$OPLUS_RESULT" != success ]; then
   printf '\\n部分来源检查未完成：管理器/SUSFS=%s，Android GKI=%s，SUSFS构建来源=%s，欧加真=%s。失败部分须重试；不能确认全部来源是否更新。\\n' "$OFFICIAL_RESULT" "$CATALOG_RESULT" "$SUSFS_RESULT" "$OPLUS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+fi
+if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$REQUESTED_OPERATION" = '同步官方更新' ] && [ "$HAS_UPDATES" = true ] && [ "$SYNC_MERGED" != true ]; then
+  echo '::error::已请求同步，但待更新的内容没有合并。请查看来源检查和合并步骤。'
+  exit 1
 fi
 '''},
             successful_cleanup_sweep_step(),

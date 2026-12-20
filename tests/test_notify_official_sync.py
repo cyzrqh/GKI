@@ -173,6 +173,48 @@ class NotificationTests(unittest.TestCase):
                                                          REPO, 12, 'pending', api=api)['reason'])
         self.assertEqual([], api.posts)
 
+    def test_version_is_announced_once_across_channels_and_owned_prs(self):
+        table = ('## 本次同步的具体变化\n\n### 本次变化的管理器版本\n\n'
+                 '| 管理器 | 类型 | 版本变化 |\n| --- | --- | --- |\n')
+        current = report(summary_markdown=table +
+                         '| FinaSU | 正式版 | `33245` → `33434` |\n'
+                         '| FinaSU | 测试版 | `33247` → `33434` |\n'
+                         '| BakaSU | 正式版 | `35306` → `35341` |\n\n'
+                         '### 更新要点\n\n- FinaSU 正式版：更新界面。\n- FinaSU 测试版：更新界面。\n'
+                         '- BakaSU 正式版：更新界面。\n\n### 发生变化的官方上游\n\n- [BakaSU](https://example.com)')
+        older = notices.marker('pending', 'b' * 64) + '\n' + table
+        past = FakeAPI(pages={1: [comment(older + '| BakaSU | 测试版 | `35310` → `35341` |'),
+                                  comment(older + '| FinaSU | 测试版 | `33300` → `33434` |', kind='User')]})
+        api = FakeAPI()
+        with mock.patch.object(notices, 'GitHub', return_value=past):
+            result = notices.notify(current, REPO, 12, 'pending', api=api, previous_prs='11')
+        self.assertTrue(result['notified'])
+        self.assertEqual([('/issues/11/comments?per_page=100&page=1', None)], past.calls)
+        body = api.posts[0][1]['body']
+        self.assertNotIn('BakaSU', body)
+        self.assertEqual(1, body.count('33434'))
+        self.assertIn('正式版、测试版', body)
+        self.assertEqual(1, body.count('更新界面'))
+        past.pages[1].append(comment(body))
+        api = FakeAPI()
+        with mock.patch.object(notices, 'GitHub', return_value=past):
+            self.assertFalse(notices.notify(current, REPO, 12, 'pending', api=api, previous_prs='11')['notified'])
+        self.assertFalse(api.posts)
+
+    def test_late_susfs_highlight_or_revised_compare_link_is_not_a_new_version(self):
+        table = ('## 本次同步的具体变化\n\n### SUSFS 官方源与实际构建引用\n\n'
+                 '| 内核分支 | 之前官方候选 | 本次官方候选 |\n| --- | --- | --- |\n'
+                 '| `android12-5.10` | `v2.3.0` | `v2.4.0` [`abc`](https://example.org/abc) |')
+        pending = comment(notices.marker('pending', 'b' * 64) + '\n' + table)
+        current = table.replace('abc', 'def') + '\n\n### 更新要点\n\n- SUSFS android12-5.10：新对比。\n'
+        api = FakeAPI(pages={1: [pending]})
+        self.assertFalse(notices.notify(report(summary_markdown=current), REPO, 12, 'pending', api=api)['notified'])
+        self.assertFalse(api.posts)
+        fresh = current.replace('v2.4.0', 'v2.5.0')
+        self.assertTrue(notices.notify(report(summary_markdown=fresh), REPO, 12, 'pending', api=api)['notified'])
+        self.assertIn('v2.5.0', api.posts[0][1]['body'])
+        self.assertIn('新对比', api.posts[0][1]['body'])
+
     def test_incomplete_page_budget_never_posts_even_if_duplicate_seen(self):
         api = FakeAPI(pages={page: [comment(notices.marker('pending', DIGEST))] * 100
                              for page in range(1, notices.MAX_PAGES + 1)})

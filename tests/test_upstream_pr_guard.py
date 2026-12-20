@@ -51,6 +51,14 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(guard.GuardError, "without an associated"):
             guard.check_branch(REPOSITORY, HEADS, fetch=self.fetcher(True, []))
 
+    def test_notification_history_only_carries_owned_closed_pr_numbers(self):
+        previous = [pr('closed', number=3), pr('closed', number=5), pr('closed', number=3),
+                    pr('closed', number=9, body='unmarked'), pr('closed', number=7, repository='other/gki')]
+        result = guard.check_branch(REPOSITORY, HEADS, fetch=self.fetcher(False, previous))
+        self.assertEqual('5,3', result.previous_pr_numbers)
+        result = guard.check_branch(REPOSITORY, HEADS, fetch=self.fetcher(True, [pr(), previous[0]]))
+        self.assertEqual('3', result.previous_pr_numbers)
+
     def test_same_open_candidate_is_already_pending(self):
         result = guard.check_branch(REPOSITORY, HEADS, fetch=self.fetcher(True, [pr()]))
         self.assertTrue(result.already_pending)

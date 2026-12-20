@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mention the repository owner once per pending or merged official-data report."""
+"""Mention the owner only for new changes across verified official update PRs."""
 from __future__ import annotations
 
 import argparse
@@ -26,8 +26,11 @@ PENDING_MARKER = re.compile(r'<!-- gki-official-notice:v1 state=pending sha256=[
 REPORT_HEADING = '## 本次同步的具体变化'
 MANAGER_HEADING = '本次变化的管理器版本'
 HIGHLIGHTS_HEADING = '更新要点'
-MANAGER_VERSION_ROW = re.compile(r'\| ([^|]+) \| (正式版|测试版) \| .*? → `([0-9]+)` \|.*')
+SUSFS_HEADING = 'SUSFS 官方源与实际构建引用'
+MANAGER_VERSION_ROW = re.compile(r'\| ([^|]+) \| (正式版、测试版|正式版|测试版) \| ([^|]+) → `([0-9]+)` \|.*')
 MANAGER_HIGHLIGHT = re.compile(r'- (.+?) ((?:正式版|测试版)(?:、(?:正式版|测试版))?)：(.*)')
+SUSFS_VERSION_ROW = re.compile(r'\| `(android[\d.-]+)` \| [^|]+ \| `([^`]+)`[^|]* \|')
+SUSFS_HIGHLIGHT = re.compile(r'- SUSFS (android[\d.-]+)：.*')
 
 
 class NotificationError(ValueError):
@@ -186,7 +189,9 @@ def detail_blocks(content: str):
 
 def detail_key(heading: str, line: str) -> tuple:
     if heading == MANAGER_HEADING and (version := MANAGER_VERSION_ROW.fullmatch(line)):
-        return (heading, *version.groups())
+        return heading, version[1], version[4]
+    if heading == SUSFS_HEADING and (candidate := SUSFS_VERSION_ROW.fullmatch(line)):
+        return heading, *candidate.groups()
     if heading == HIGHLIGHTS_HEADING:
         title, _, description = line.partition('：')
         _, link, compare = description.rpartition(' [官方对比](')
@@ -207,11 +212,30 @@ def reported_details(body: str):
 
 def pending_summary(markdown: str, reported: set[tuple]) -> str:
     introduction, sections = report_sections(markdown)
-    if not reported or not sections:
+    if not sections:
         return markdown
-    repeated_channels = set()
+    # Work from version rows first. A compare link may only become available
+    # on a later run, and is never itself a new version.
+    versions, channels, susfs = {}, {}, set()
+    for heading, content in sections:
+        for line in content.splitlines():
+            key = detail_key(heading, line)
+            if key in reported:
+                continue
+            if heading == MANAGER_HEADING and (row := MANAGER_VERSION_ROW.fullmatch(line)):
+                name, channel, before, code = row.groups()
+                if before == f'`{code}`':
+                    continue
+                versions.setdefault(key, {})[channel] = before
+                channels[name, channel] = key
+            elif heading == SUSFS_HEADING and (candidate := SUSFS_VERSION_ROW.fullmatch(line)):
+                susfs.add(candidate[1])
+    shown, highlighted = set(), set()
     updated = []
     for heading, content in sections:
+        # This is a redundant inventory of source names, not a change record.
+        if heading == '发生变化的官方上游':
+            continue
         blocks = []
         new_rows = False
         for prefix, rows in detail_blocks(content):
@@ -221,17 +245,27 @@ def pending_summary(markdown: str, reported: set[tuple]) -> str:
             fresh = []
             for line in rows:
                 key = detail_key(heading, line)
-                if key in reported:
-                    if heading == MANAGER_HEADING and len(key) == 4:
-                        repeated_channels.add(key[1:3])
+                if key in reported or key in shown:
                     continue
+                if heading == MANAGER_HEADING:
+                    if key not in versions:
+                        continue
+                    entries = versions[key]
+                    if len(entries) > 1:
+                        previous = next(iter(entries.values())) if len(set(entries.values())) == 1 else '各渠道原版本'
+                        line = f'| {key[1]} | 正式版、测试版 | {previous} → `{key[2]}` |'
                 if heading == HIGHLIGHTS_HEADING and (topic := MANAGER_HIGHLIGHT.fullmatch(line)):
-                    source, channels, description = topic.groups()
-                    remaining = [channel for channel in channels.split('、')
-                                 if (source, channel) not in repeated_channels]
+                    source, labels, description = topic.groups()
+                    remaining = [label for label in labels.split('、') if (source, label) in channels
+                                 and channels[source, label] not in highlighted]
                     if not remaining:
                         continue
+                    highlighted.update(channels[source, label] for label in remaining)
                     line = f'- {source} {"、".join(remaining)}：{description}'
+                if heading == HIGHLIGHTS_HEADING and (topic := SUSFS_HIGHLIGHT.fullmatch(line)):
+                    if topic[1] not in susfs:
+                        continue
+                shown.add(key)
                 fresh.append(line)
             if fresh:
                 new_rows = True
@@ -264,8 +298,24 @@ def comment_body(report: dict, repository: str, number: int, state: str, commit:
     return body
 
 
+def bot_comments(api, number: int):
+    for page in range(1, MAX_PAGES + 1):
+        batch = api.request(f'/issues/{number}/comments?per_page=100&page={page}')
+        if (not isinstance(batch, list) or len(batch) > 100
+                or any(not isinstance(item, dict) or not isinstance(item.get('body'), str)
+                       or not isinstance(item.get('user'), dict) for item in batch)):
+            raise NotificationError('GitHub returned an invalid notification comment inventory')
+        for item in batch:
+            if item['user'].get('type') == 'Bot' and item['user'].get('login') == BOT:
+                yield item['body']
+        if len(batch) < 100:
+            return
+    raise NotificationError('Too many PR comments to deduplicate safely; no notification posted')
+
+
 def notify(report: dict, repository: str, pull_request: str | int, state: str, *,
-           base: str = 'main', commit: str | None = None, api=None) -> dict:
+           base: str = 'main', commit: str | None = None, api=None,
+           previous_prs: str = '', summary_output: Path | None = None) -> dict:
     validate_repository(repository)
     validate_base(base)
     validate_report(report)
@@ -277,8 +327,9 @@ def notify(report: dict, repository: str, pull_request: str | int, state: str, *
               'pull_request_url': f'https://github.com/{repository}/pull/{number}'}
     if not report['has_changes']:
         return {**result, 'reason': 'no_changes'}
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN', '')
     if api is None:
-        api = GitHub(repository, number, os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN', ''))
+        api = GitHub(repository, number, token)
     repo = api.request('')
     if (not isinstance(repo, dict) or str(repo.get('full_name', '')).lower() != repository.lower()
             or repo.get('default_branch') != base):
@@ -286,32 +337,42 @@ def notify(report: dict, repository: str, pull_request: str | int, state: str, *
     merged = verify_pr(api.request(f'/pulls/{number}'), repository, base, number, state, commit)
     expected, duplicate = marker(state, report['digest']), False
     reported = set()
-    for page in range(1, MAX_PAGES + 1):
-        batch = api.request(f'/issues/{number}/comments?per_page=100&page={page}')
-        if (not isinstance(batch, list) or len(batch) > 100
-                or any(not isinstance(item, dict) or not isinstance(item.get('body'), str)
-                       or not isinstance(item.get('user'), dict) for item in batch)):
-            raise NotificationError('GitHub returned an invalid notification comment inventory')
-        for item in batch:
-            if item['user'].get('type') != 'Bot' or item['user'].get('login') != BOT:
-                continue
-            lines = item['body'].splitlines()
-            duplicate |= expected in lines
-            if state == 'pending' and lines and PENDING_MARKER.fullmatch(lines[0]):
-                reported.update(reported_details(item['body']))
-        if len(batch) < 100:
-            break
-    else:
-        raise NotificationError('Too many PR comments to deduplicate safely; no notification posted')
+    for body in bot_comments(api, number):
+        lines = body.splitlines()
+        duplicate |= expected in lines
+        if state == 'pending' and lines and PENDING_MARKER.fullmatch(lines[0]):
+            reported.update(reported_details(body))
     if duplicate:
         return {**result, 'reason': 'already_notified'}
     summary = pending_summary(report['summary_markdown'], reported) if state == 'pending' else None
+    if summary and previous_prs:
+        # The branch guard already checked ownership and base. Read historical
+        # bot comments only for version identities, never trust a PR body as
+        # delivery evidence or suppress a later independent pin/catalog change.
+        keys = {key for key in reported_details(summary)
+                if key[0] in (MANAGER_HEADING, SUSFS_HEADING) and len(key) == 3}
+        for item in previous_prs.split(','):
+            if not keys:
+                break
+            previous = pull_number(item, repository)
+            if previous >= number:
+                continue
+            reader = GitHub(repository, previous, token)
+            for body in bot_comments(reader, previous):
+                lines = body.splitlines()
+                if lines and PENDING_MARKER.fullmatch(lines[0]):
+                    found = keys.intersection(reported_details(body))
+                    reported.update(found)
+                    keys.difference_update(found)
+        summary = pending_summary(report['summary_markdown'], reported)
     if summary == '':
         return {**result, 'reason': 'no_new_details'}
     body = comment_body(report, repository, number, state, merged, summary=summary)
     posted = api.request(f'/issues/{number}/comments', document={'body': body})
     if not isinstance(posted, dict) or type(posted.get('id')) is not int or posted['id'] <= 0:
         raise NotificationError('GitHub did not confirm the notification comment')
+    if summary_output and summary:
+        summary_output.write_text('\n' + summary + '\n', encoding='utf-8')
     return {**result, 'notified': True, 'reason': 'posted', 'comment_id': posted['id']}
 
 
@@ -323,10 +384,15 @@ def main(argv=None) -> int:
     parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
     parser.add_argument('--base', default='main')
     parser.add_argument('--commit')
+    parser.add_argument('--previous-prs', default='')
+    parser.add_argument('--summary-output', type=Path)
     args = parser.parse_args(argv)
     try:
         result = notify(read_report(args.report), args.repository, args.pull_request,
-                        args.state, base=args.base, commit=args.commit)
+                        args.state, base=args.base, commit=args.commit,
+                        previous_prs=args.previous_prs, summary_output=args.summary_output)
+        if args.summary_output and not result['notified']:
+            args.summary_output.write_text('\n没有新的版本或其他变更需要提醒。完整待同步内容见 PR。\n', encoding='utf-8')
         print(json.dumps(result, ensure_ascii=True, sort_keys=True))
         return 0
     except (OSError, ValueError, RuntimeError):

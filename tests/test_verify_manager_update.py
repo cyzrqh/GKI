@@ -108,6 +108,18 @@ class ManagerPromotionTests(unittest.TestCase):
         self.checking.assert_called_once()
         self.assertEqual('c' * 40, self.checking.call_args.args[2])
 
+    def test_deferred_nova_never_reselects_channels_or_moves_its_pins(self):
+        for proposed in (self.pins, ({'SukiSU': {'android12-5.10': '2' * 40}}, self.pins[1])):
+            self.checking.reset_mock()
+            after, report = verifier.plan_approvals(self.approved, self.snapshot, cache=Path('cache'),
+                before_pins=self.pins, proposed_pins=proposed, sukisu_deferred=True)
+            self.assertEqual(proposed != self.pins, report['pins_retained'])
+            self.assertEqual(self.approved['SukiSU'], after['SukiSU'])
+            self.assertEqual(('d' * 40, 'main'), after['BakaSU'][verifier.LATEST])
+            self.compare.assert_not_called()
+            self.checking.assert_called_once()
+            self.assertEqual('BakaSU', self.checking.call_args.args[1])
+
     def test_failed_selection_never_moves_a_channel_or_blocks_other_candidates(self):
         self.compare.side_effect = RuntimeError('Official source comparison is unavailable')
         after, report = self.plan()

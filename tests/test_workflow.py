@@ -425,12 +425,16 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(values['partial_failure'], str(official != 'success' or catalog != 'success').lower())
                 self.assertRegex(values['heads_marker'], r'^<!-- gki-official-heads:sha256=[0-9a-f]{64} -->$')
 
-    def test_deferred_nova_blocks_sync_and_gives_recovered_checks_a_distinct_marker(self):
+    def test_deferred_nova_is_frozen_without_blocking_independent_manual_sync(self):
         steps = self.updater['jobs']['check-upstream']['steps']
         by_id = {step.get('id'): step for step in steps}
-        self.assertIn("steps.official.outputs.sukisu_deferred != 'true'", by_id['manager-approval']['if'])
+        self.assertNotIn("sukisu_deferred", by_id['manager-approval']['if'])
         self.assertIn("steps.probe.outputs.partial_failure != 'true'", by_id['sync']['if'])
-        for step in (by_id['probe'], by_id['update'], next(s for s in steps if s['name'] == '记录检查结果')):
+        summary = next(s for s in steps if s['name'] == '记录检查结果')
+        self.assertIn('已请求同步，但待更新的内容没有合并', summary['run'])
+        self.assertIn('new-official-notices.md', summary['run'])
+        self.assertIn('steps.guard.outputs.previous_pr_numbers', by_id['notify']['env']['PREVIOUS_PRS'])
+        for step in (by_id['probe'], by_id['update'], by_id['manager-approval'], by_id['sync'], summary):
             self.assertEqual('${{ steps.official.outputs.sukisu_deferred }}', step['env']['SUKISU_DEFERRED'])
         code = by_id['probe']['run'].split("python3 - <<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
         directory = ROOT / 'tests' / ('.workflow-probe-' + uuid.uuid4().hex)
@@ -447,7 +451,7 @@ class WorkflowTests(unittest.TestCase):
             with patch.dict(os.environ, env):
                 exec(compile(code, '<official probe>', 'exec'), {})
             values = dict(line.split('=', 1) for line in output.read_text().splitlines())
-            self.assertEqual(('true', deferred), (values['has_updates'], values['partial_failure']))
+            self.assertEqual(('true', 'false'), (values['has_updates'], values['partial_failure']))
             markers.add(values['heads_marker'])
         self.assertEqual(2, len(markers))
 

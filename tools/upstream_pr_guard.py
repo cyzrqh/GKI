@@ -104,6 +104,7 @@ class GuardResult:
     already_pending: bool
     branch_exists: bool
     pull_request_url: str = ""
+    previous_pr_numbers: str = ""
 
 
 def _owned_pr(pr: dict, repository: str, base: str) -> bool:
@@ -167,9 +168,14 @@ def check_branch(
     if any((pr.get("base") or {}).get("ref") != base for pr in pull_requests):
         raise GuardError("Sync branch has a pull request targeting a different base; refusing to overwrite it")
     open_prs = [pr for pr in pull_requests if pr.get("state") == "open"]
+    # Only marked, same-repository sync PRs can supply past bot notices.
+    closed = sorted({pr["number"] for pr in pull_requests if pr.get("state") == "closed"
+                     and type(pr.get("number")) is int and 0 < pr["number"] <= 9999999999
+                     and _owned_pr(pr, repository, base)}, reverse=True)
+    history = ",".join(map(str, closed))
     # With no branch and no open PR there is no existing state to overwrite.
     if not branch_exists and not open_prs:
-        return GuardResult(True, False, False)
+        return GuardResult(True, False, False, previous_pr_numbers=history)
     relevant = pull_requests if branch_exists else open_prs
     if not relevant:
         raise GuardError("Sync branch already exists without an associated automation pull request")
@@ -178,7 +184,7 @@ def check_branch(
 
     pending = [pr for pr in open_prs if heads_marker in (pr.get("body") or "")]
     selected = pending[0] if pending else (open_prs[0] if open_prs else relevant[0])
-    return GuardResult(True, bool(pending), branch_exists, _public_pr_url(selected, repository))
+    return GuardResult(True, bool(pending), branch_exists, _public_pr_url(selected, repository), history)
 
 
 def write_outputs(result: GuardResult, output: Path | None) -> None:

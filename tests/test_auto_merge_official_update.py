@@ -549,6 +549,26 @@ class ApprovedMergeTests(unittest.TestCase):
         self.checking.assert_called_once()
         self.assertEqual(('BakaSU', '8' * 40), self.checking.call_args.args[1:3])
 
+    def test_deferred_nova_allows_independently_verified_baka(self):
+        self.approve_baka()
+        self.assertTrue(merge.sync(REPO, 1, 'main', self.api, sukisu_deferred=True)['merged'])
+        self.checking.assert_called_once()
+        self.assertEqual('BakaSU', self.checking.call_args.args[1])
+
+    def test_deferred_nova_rejects_any_approval_or_observation_drift(self):
+        self.approve_baka()
+        self.api.documents[self.manifest, HEAD]['channels']['SukiSU'][self.latest]['reference'] = '4' * 40
+        self.select_files(self.manifest)
+        with self.assertRaisesRegex(merge.MergeError, 'Deferred'):
+            merge.sync(REPO, 1, 'main', self.api, sukisu_deferred=True)
+        self.api.documents[CANDIDATES, HEAD]['sources']['sukisu']['head'] = '3' * 40
+        self.refresh_candidates()
+        self.select_files(CANDIDATES)
+        with self.assertRaisesRegex(merge.ManagerUpdateError, 'SukiSU-Nova'):
+            merge.sync(REPO, 1, 'main', self.api, sukisu_deferred=True)
+        self.assertEqual([], self.api.mutations)
+        self.checking.assert_not_called()
+
     def test_wrong_approval_commit_or_tag_cannot_enter_the_default_branch(self):
         for reference, branch in (('9' * 40, 'v2'), ('8' * 40, 'v3')):
             with self.subTest(branch=branch, reference=reference):

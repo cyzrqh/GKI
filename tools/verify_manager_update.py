@@ -259,15 +259,28 @@ def approved_slots(channels, variants=MANAGERS):
             for tier, identity in channels[variant].items()}
 
 
-def plan_approvals(channels, snapshot, *, cache, before_pins, proposed_pins):
+def require_frozen_nova(previous, current):
+    if not previous or not previous.get('sukisu') or previous['sukisu'] != current.get('sukisu'):
+        raise ManagerUpdateError('SukiSU-Nova 暂不可用，不能新增或修改其官方来源记录')
+
+
+def plan_approvals(channels, snapshot, *, cache, before_pins, proposed_pins, sukisu_deferred=False):
     """Advance passing slots and retain each failing slot's approved identity."""
     snapshot = validate_snapshot(snapshot)
-    retained = selected_checks(approved_slots(channels, changed_pins(before_pins, proposed_pins)),
-                               cache=cache, susfs_configuration=proposed_pins)
+    affected = changed_pins(before_pins, proposed_pins)
+    if sukisu_deferred and 'SukiSU' in affected:
+        # The pin documents and SUSFS receipt are rolled back together.
+        retained = {('SukiSU', None): {'source': 'SukiSU', 'channel': '全部渠道', 'status': 'failure',
+                                        'reason': '官方源暂不可用，无法验证新的 SUSFS 引用'}}
+    else:
+        retained = selected_checks(approved_slots(channels, affected),
+                                   cache=cache, susfs_configuration=proposed_pins)
     retain_pins = any(row['status'] == 'failure' for row in retained.values())
     configuration = before_pins if retain_pins else proposed_pins
     candidates, failures = {}, []
     for variant in MANAGERS:
+        if sukisu_deferred and variant == 'SukiSU':
+            continue
         for tier, label in CHANNELS.items():
             try:
                 observed = observed_channel(snapshot, variant, tier)
@@ -395,7 +408,7 @@ def write_promotion_report(path: Path, plan: dict):
     path.with_suffix('.md').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
 
 
-def prepare_promotions(root: Path, sources: Path, cache: Path, report: Path) -> dict:
+def prepare_promotions(root: Path, sources: Path, cache: Path, report: Path, *, sukisu_deferred=False) -> dict:
     from official_susfs_archive import git_bytes
     from official_sync_report import read_git_document, read_worktree_document
     from prepare_source_updates import restore_files
@@ -407,12 +420,15 @@ def prepare_promotions(root: Path, sources: Path, cache: Path, report: Path) -> 
         raise ManagerUpdateError('Manager observation must stay inside the repository')
     observed = read_worktree_document(root, sources.relative_to(root).as_posix())['sources']
     base = git(root, 'rev-parse', '--verify', 'HEAD^{commit}')
+    if sukisu_deferred:
+        require_frozen_nova(read_git_document(root, base, 'data/upstream-candidates.json')['sources'], observed)
     approved = read_approved(root)
     if approved != validate_approved(read_git_document(root, base, APPROVED_PATH)):
         raise ManagerUpdateError('Approved manager channels changed before planning the sync')
     before = configured_pins(read_git_document(root, base, PROFILE), read_git_document(root, base, MANAGER_PINS))
     proposed = configured_pins(read_worktree_document(root, PROFILE), read_worktree_document(root, MANAGER_PINS))
-    advanced, plan = plan_approvals(approved, observed, cache=cache, before_pins=before, proposed_pins=proposed)
+    advanced, plan = plan_approvals(approved, observed, cache=cache, before_pins=before, proposed_pins=proposed,
+                                    sukisu_deferred=sukisu_deferred)
     if git(root, 'rev-parse', '--verify', 'HEAD^{commit}') != base:
         raise ManagerUpdateError('Default branch changed while planning manager promotions')
     if plan['pins_retained']:
@@ -438,7 +454,8 @@ def main(argv=None):
                         default=Path(os.environ['GITHUB_OUTPUT']) if os.environ.get('GITHUB_OUTPUT') else None)
     args = parser.parse_args(argv)
     try:
-        result = prepare_promotions(args.root, args.sources, args.source_cache, args.compatibility_report)
+        result = prepare_promotions(args.root, args.sources, args.source_cache, args.compatibility_report,
+                                    sukisu_deferred=os.environ.get('SUKISU_DEFERRED') == 'true')
         if args.github_output:
             with args.github_output.open('a', encoding='utf-8', newline='\n') as stream:
                 for name in ('approved_changed', 'pending_slots', 'pins_retained'):

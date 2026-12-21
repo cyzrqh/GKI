@@ -69,6 +69,49 @@ def _icon_imports(text: str, *styles: str) -> str:
     return text
 
 
+def _fina_navigation(main: str, preview: str | None) -> tuple[str, str | None]:
+    from additional_manager_kpm import replace_one
+    # The theme preview provides a synthetic privileged capability state.
+    # Since v2.1.0 the two callers share a pager, so require an explicit gate.
+    if 'rememberConfiguredMainPagerState(' in main:
+        if preview is None:
+            raise ValueError('Review the FinaSU shared pager theme preview')
+        signature = 'internal fun rememberConfiguredMainPagerState(\n    useNavigationRail: Boolean,\n'
+        main = replace_one(main, signature, signature + '    kpmAuthorized: Boolean,\n')
+        main = replace_one(main,
+            'rememberConfiguredMainPagerState(useNavigationRail, initialPage, onPageChanged)',
+            'rememberConfiguredMainPagerState(\n'
+            '        useNavigationRail = useNavigationRail,\n'
+            '        kpmAuthorized = LocalCapabilityState.current.privileged,\n'
+            '        initialPage = initialPage,\n'
+            '        onPageChanged = onPageChanged,\n'
+            '    )')
+        preview = replace_one(preview, 'rememberConfiguredMainPagerState(useNavigationRail)',
+            'rememberConfiguredMainPagerState(useNavigationRail, kpmAuthorized = false)')
+        gate = ''
+        selector = 'destination'
+    else:
+        gate = '    val kpmAuthorized = LocalCapabilityState.current.privileged\n'
+        selector = 'destinations[page]'
+        if preview is not None:
+            preview = replace_one(preview,
+                '    val destinations = remember { BottomBarDestination.entries }',
+                '    val destinations = remember {\n'
+                '        BottomBarDestination.entries.filterNot { it == BottomBarDestination.Kpm }\n'
+                '    }')
+    main = replace_one(main,
+        '    val destinations = remember(navVisibilityRevision) { NavBarVisibilityConfig.visibleDestinations() }',
+        gate + '    val destinations = remember(navVisibilityRevision, kpmAuthorized) {\n'
+        '        NavBarVisibilityConfig.visibleDestinations().filter {\n'
+        '            it != BottomBarDestination.Kpm || kpmAuthorized\n'
+        '        }\n'
+        '    }')
+    if preview is not None:
+        dispatch = '                                when (' + selector + ') {\n'
+        preview = replace_one(preview, dispatch, dispatch + '                                    BottomBarDestination.Kpm -> Unit\n')
+    return main, preview
+
+
 def manager_ui_plan(source: Path, reference: str, variant: str) -> dict[str, bytes]:
     from additional_manager_kpm import replace_one
     files = subprocess.check_output(['git', '-C', str(source), 'ls-tree', '-r', '--name-only', reference],
@@ -135,31 +178,17 @@ def manager_ui_plan(source: Path, reference: str, variant: str) -> dict[str, byt
         put(name, _icon_imports(replace_one(text, '    SuperUser(', entry + '    SuperUser('), *styles))
         text = read(main)
         if variant == 'FinaSU':
-            text = replace_one(text,
-                '    val destinations = remember(navVisibilityRevision) { NavBarVisibilityConfig.visibleDestinations() }',
-                '    val kpmAuthorized = LocalCapabilityState.current.privileged\n'
-                '    val destinations = remember(navVisibilityRevision, kpmAuthorized) {\n'
-                '        NavBarVisibilityConfig.visibleDestinations().filter {\n'
-                '            it != BottomBarDestination.Kpm || kpmAuthorized\n'
-                '        }\n'
-                '    }')
             preview = java + '/ui/themepreview/ThemePreviewActivity.kt'
-            if preview in files:
-                # The preview supplies a synthetic privileged capability state.
-                # Keep the live KPM page out of that read-only pager.
-                preview_text = replace_one(read(preview),
-                    '    val destinations = remember { BottomBarDestination.entries }',
-                    '    val destinations = remember {\n'
-                    '        BottomBarDestination.entries.filterNot { it == BottomBarDestination.Kpm }\n'
-                    '    }')
-                preview_text = replace_one(preview_text, '                                when (destinations[page]) {\n',
-                    '                                when (destinations[page]) {\n'
-                    '                                    BottomBarDestination.Kpm -> Unit\n')
+            text, preview_text = _fina_navigation(text, read(preview) if preview in files else None)
+            if preview_text is not None:
                 put(preview, preview_text)
         if 'BottomBarDestination.SuperUser ->' in text:
-            text = replace_one(text, '                        BottomBarDestination.SuperUser ->',
-                '                        BottomBarDestination.Kpm -> ' + namespace + '.ui.kpm.GkiKpmScreen()\n'
-                '                        BottomBarDestination.SuperUser ->')
+            indents = re.findall(r'^([ \t]+)BottomBarDestination\.SuperUser ->', text, re.M)
+            if len(indents) != 1:
+                raise ValueError('Review the native SuperUser pager dispatch before adding KPM')
+            anchor = indents[0] + 'BottomBarDestination.SuperUser ->'
+            text = replace_one(text, anchor,
+                indents[0] + 'BottomBarDestination.Kpm -> ' + namespace + '.ui.kpm.GkiKpmScreen()\n' + anchor)
         else:
             # Native official/Kow pages are indexed. Shift all three old page
             # dispatch arms together, not the destinations' persisted IDs.

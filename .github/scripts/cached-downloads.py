@@ -117,8 +117,22 @@ def clone(url, destination, ref="", depth=0):
             command += ["--depth", str(depth)]
         if ref:
             command += ["--branch", ref]
-        run(command + [url, str(destination)])
-        return
+        for attempt in range(4):
+            try:
+                run(command + [url, str(destination)])
+                return
+            except RuntimeError:
+                if destination.exists() and not destination.is_symlink():
+                    shutil.rmtree(destination, ignore_errors=True)
+                if attempt == 3:
+                    raise
+                wait = (attempt + 1) * 5
+                print(
+                    f"::warning::git clone {destination.name} failed (attempt {attempt + 1}/4); retrying in {wait}s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(wait)
     identity = f"git:{url}"
     with locked(root, identity):
         mirror = root / "git" / (key(url) + ".git")

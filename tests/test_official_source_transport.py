@@ -35,7 +35,7 @@ class OfficialSourceTransportTests(unittest.TestCase):
 
     def test_official_forge_and_historical_github_origins_are_accepted(self):
         current = source_repository_url('SukiSU-Ultra/SukiSU-Ultra')
-        self.assertEqual('https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git', current)
+        self.assertEqual('https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git', current)
         for origin in (current, current.removesuffix('.git'),
                        'https://github.com/SukiSU-Ultra/SukiSU-Ultra.git',
                        'https://github.com/SukiSU-Nova/SukiSU-Nova.git',

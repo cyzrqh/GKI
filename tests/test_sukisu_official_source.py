@@ -37,6 +37,13 @@ class OfficialSukiSourceTests(unittest.TestCase):
         result.read.return_value = json.dumps(body).encode()
         return result
 
+    def test_forge_migration_keeps_source_links_and_health_probe_on_one_origin(self):
+        origin = 'https://git.nya.shirkneko.top:20003'
+        self.assertEqual(origin + '/shirkneko/SukiSU', sources.source_repository_web(REPO))
+        self.assertEqual(origin + '/api/v1/repos/shirkneko/SukiSU', sources.github_repository_api(REPO))
+        self.assertEqual(sources.github_repository_api(REPO), official.API)
+        self.assertEqual(origin + '/api/v1/version', official.VERSION_API)
+
     def test_new_official_api_receives_no_github_credentials(self):
         response = self.response('/git/commits/main', {'sha': MAIN})
         opener = MagicMock()

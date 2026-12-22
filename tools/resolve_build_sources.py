@@ -27,7 +27,7 @@ REPOSITORIES = {
 # Live SukiSU channels and public Git transport use the current official host.
 SUKISU_REPOSITORY_ID = 957055748
 SUKISU_CURRENT_NAME = "SukiSU-Nova/SukiSU-Nova"
-SUKISU_OFFICIAL_ORIGIN = 'https://git.zako.shirkneko.top:20004'
+SUKISU_OFFICIAL_ORIGIN = 'https://git.nya.shirkneko.top:20003'
 SUKISU_OFFICIAL_REPOSITORY = 'shirkneko/SukiSU'
 TIER_ALIASES = {
     "正式版": "Stable(标准)", "最新版": "Latest(最新)",

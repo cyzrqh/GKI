@@ -49,7 +49,7 @@ class OfficialSourceFetchTests(unittest.TestCase):
         self.assertEqual(2, identity['git_count'])
         self.assertTrue(identity['git_describe'].startswith('v1.0-1-g'))
         self.assertEqual('false', git(output, 'rev-parse', '--is-shallow-repository'))
-        self.assertEqual('https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git',
+        self.assertEqual('https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git',
                          git(output, 'remote', 'get-url', 'origin'))
 
     def test_failed_fetch_never_publishes_a_partial_source(self):

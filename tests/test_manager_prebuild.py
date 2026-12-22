@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ from check_official_updates import LOOKUP_ATTEMPTS, UpdateError
 from generate_workflow import create_workflow
 from manager_lkm_jobs import KMIS
 from manager_prebuild import (CHANNELS, LATEST, STABLE,
-                              STATE_ARTIFACT, discover_channels, main, plan,
+                              STATE_ARTIFACT, discover_channels, load_previous, main, plan,
                               restore_previous, slot_for, validate_state)
 from manager_prebuild_workflow import OUTPUT, STATE_KEY, UPDATER_PATH, prebuild_workflow
 from manager_variants import MANAGERS
@@ -190,13 +191,58 @@ class ManagerPrebuildTest(unittest.TestCase):
             for key in ('matrix', 'lkm_matrix'):
                 variants = {row['variant'] for row in json.loads(data[key])['include']}
                 self.assertEqual({'FinaSU'} if cached else set(MANAGERS) - {'SukiSU'}, variants)
+            self.assertEqual('true', data['state_changed'])
+            saved = validate_state(json.loads(data['state']))
+            self.assertEqual(channels['FinaSU'], saved['FinaSU'])
             if cached:
-                saved = validate_state(json.loads(data['state']))
                 self.assertEqual(previous['SukiSU'], saved['SukiSU'])
-                self.assertEqual(channels['FinaSU'], saved['FinaSU'])
                 self.assertEqual(['SukiSU'], [row['variant'] for row in plan(channels, saved)[0]['include']])
             else:
-                self.assertEqual(('', 'false'), (data['state'], data['state_changed']))
+                self.assertNotIn('SukiSU', saved)
+                self.assertEqual(['SukiSU'], json.loads(data['state'])['deferred'])
+
+    def test_cold_nova_outage_records_other_managers_until_recovery(self):
+        channels = approved_channels()
+        nova = channels.pop('SukiSU')
+        matrix, pending = plan(channels, {}, deferred={'SukiSU'})
+        self.assertEqual(set(channels), {row['variant'] for row in matrix['include']})
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / STATE_ARTIFACT
+            self.assertEqual(0, main(['record', '--state-json', json.dumps(pending), '--output', str(path)]))
+            saved = load_previous(path)
+        self.assertEqual(channels, saved)
+        unchanged, repeated = plan(channels, saved, deferred={'SukiSU'})
+        self.assertEqual({'include': []}, unchanged)
+        self.assertEqual(pending, repeated)
+
+        channels['FinaSU'][LATEST] = (ref(96), 'master')
+        update, verified = plan(channels, saved, deferred={'SukiSU'})
+        self.assertEqual(['finasu_latest'], [row['slot'] for row in update['include']])
+        channels['SukiSU'] = nova
+        recovered, complete = plan(channels, validate_state(verified))
+        self.assertEqual(['sukisu_stable', 'sukisu_latest'], [row['slot'] for row in recovered['include']])
+        self.assertNotIn('deferred', complete)
+        self.assertEqual(channels, validate_state(complete))
+
+    def test_deferred_marker_only_allows_an_explicitly_missing_nova(self):
+        channels = approved_channels()
+        _, full = plan(channels, {})
+        channels.pop('SukiSU')
+        _, partial = plan(channels, {}, deferred={'SukiSU'})
+        for invalid in ({**full, 'deferred': ['SukiSU']},
+                        {**partial, 'deferred': ['FinaSU']},
+                        {**partial, 'deferred': ['SukiSU', 'BakaSU']},
+                        {**partial, 'channels': {k: v for k, v in partial['channels'].items() if k != 'KowSU'}},
+                        {k: v for k, v in partial.items() if k != 'deferred'}):
+            with self.assertRaises(ValueError):
+                validate_state(invalid)
+        with self.assertRaises(ValueError):
+            plan(channels, {})
+        with self.assertRaises(ValueError):
+            plan(approved_channels(), {}, deferred={'SukiSU'})
+        with patch('manager_prebuild.recipe_hash', return_value='changed'):
+            with self.assertRaises(ValueError):
+                validate_state(partial)
 
     def test_cold_start_deferral_still_validates_all_remaining_channels(self):
         channels = approved_channels()

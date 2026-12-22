@@ -40,19 +40,28 @@ def source(reference: str, branch: str) -> tuple[str, str]:
 
 
 def state_document(channels: ChannelSources) -> dict:
-    return {'schema_version': STATE_VERSION, 'recipe_sha256': recipe_hash(ROOT), 'channels': {
+    document = {'schema_version': STATE_VERSION, 'recipe_sha256': recipe_hash(ROOT), 'channels': {
         variant: {tier: {'reference': ref, 'source_branch': branch} for tier, (ref, branch) in selected.items()
                   if tier not in LEGACY_CHANNELS}
         for variant, selected in channels.items()
     }}
+    # Distinguish a cold Nova outage from a truncated six-manager record.
+    if 'SukiSU' not in channels:
+        document['deferred'] = ['SukiSU']
+    return document
 
 
 def validate_state(document: object) -> ChannelSources:
-    if (not isinstance(document, dict) or set(document) != {'schema_version', 'recipe_sha256', 'channels'}
+    fields = {'schema_version', 'recipe_sha256', 'channels'}
+    expected = set(MANAGERS)
+    if isinstance(document, dict) and document.get('deferred') == ['SukiSU']:
+        fields.add('deferred')
+        expected.remove('SukiSU')
+    if (not isinstance(document, dict) or set(document) != fields
             or type(document['schema_version']) is not int or document['schema_version'] != STATE_VERSION
             or document['recipe_sha256'] != recipe_hash(ROOT)):
         raise ValueError('无效的管理器预编译记录')
-    return validate_channels(document['channels'], set(MANAGERS))
+    return validate_channels(document['channels'], expected)
 
 
 def validate_channels(channels: object, expected: set[str]) -> ChannelSources:
@@ -102,18 +111,15 @@ def restore_previous(reader: GitHubReader, repository: str, branch: str, current
 
 
 def plan(channels: ChannelSources, previous: ChannelSources, *,
-         deferred: set[str] | None = None) -> tuple[dict, dict | None]:
-    # Preserve only previously verified observations for a deferred source.
-    # On a cold start build the other managers without saving a partial record.
+         deferred: set[str] | None = None) -> tuple[dict, dict]:
     deferred = deferred or set()
+    if deferred - {'SukiSU'} or set(channels) != set(MANAGERS) - deferred:
+        raise ValueError('无效的管理器预编译来源或暂缓列表')
+    # Retain a verified Nova pair if available. Otherwise leave it absent so
+    # recovery schedules both channels without rechecking unchanged managers.
     recorded = {**channels, **{name: previous[name] for name in deferred if name in previous}}
     state = state_document(recorded)
-    missing = deferred - previous.keys()
-    if missing:
-        validate_channels(state['channels'], set(MANAGERS) - missing)
-        state = None
-    else:
-        validate_state(state)
+    validate_state(state)
     rows = []
     for variant in MANAGERS:
         if variant in deferred:
@@ -192,8 +198,8 @@ def main(argv: list[str] | None = None) -> int:
             matrix, state = plan(selected, previous, deferred=deferred)
             ddk = load_ddk_matrix(ROOT)
             lkm_matrix = {'include': [{**row, **item} for row in matrix['include'] for item in ddk]}
-            changed = state is not None and any(previous.get(name) != tiers for name, tiers in selected.items())
-            outputs = {'matrix': compact(matrix), 'state': compact(state) if state is not None else '',
+            changed = any(previous.get(name) != tiers for name, tiers in selected.items())
+            outputs = {'matrix': compact(matrix), 'state': compact(state),
                        'lkm_matrix': compact(lkm_matrix),
                        'state_changed': str(changed).lower(),
                        'pending': 'true' if matrix['include'] else 'false'}

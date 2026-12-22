@@ -508,6 +508,88 @@ class Susfs23ApplicationTests(unittest.TestCase):
         self.assertEqual(susfs.git(repo, 'ls-files', '--unmerged').stdout.strip(), '')
         self.assertEqual(susfs.git(repo, 'diff', 'HEAD').stdout, '')
 
+    def test_nova_task_mark_and_volumeup_conflicts_resolve_forward_and_reverse(self):
+        repo = self.directory / 'nova-v301-repo'
+        for sub in ('kernel/hook', 'kernel/policy', 'kernel/runtime'):
+            (repo / sub).mkdir(parents=True)
+        subprocess.run(['git', 'init', '--quiet', str(repo)], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'core.autocrlf', 'false'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.invalid'], check=True)
+        gap = ''.join(f'/* context {i} */\n' for i in range(10))
+        base_setuid = (gap + 'int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)\n{\n'
+                       '    // we rely on the fact that zygote always call setresuid(3) with same uids\n\n'
+                       + susfs.NOVA_SETUID_MANAGER_BASE
+                       + '\n        ksu_install_fd();\n        return 0;\n    }\n\n'
+                       + susfs.NOVA_SETUID_ALLOW_BASE + '    }\n\n    // Handle kernel umount\n    return 0;\n}\n' + gap)
+        base_profile = (gap + 'int escape(void)\n{\n    set_flag();\n\n'
+                        + susfs.NOVA_PROFILE_MARK_BASE + '    setup_mount_ns();\n}\n' + gap)
+        base_runtime = (gap + 'int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value)\n{\n'
+                        '    if (*type == EV_KEY && *code == KEY_VOLUMEDOWN) {\n'
+                        '        if (*value) {\n            volumedown_pressed_count += 1;\n'
+                        '            if (is_volumedown_enough(volumedown_pressed_count)) {\n'
+                        '                ksu_stop_input_hook_runtime();\n'
+                        '            }\n        }\n    }\n\n'
+                        '    return 0;\n}\n' + gap
+                        + 'void ksu_stop_input_hook_runtime(void)\n{\n}\n')
+        (repo / 'kernel/hook/setuid_hook.c').write_text(base_setuid, encoding='utf-8', newline='\n')
+        (repo / 'kernel/policy/app_profile.c').write_text(base_profile, encoding='utf-8', newline='\n')
+        (repo / 'kernel/runtime/ksud_integration.c').write_text(base_runtime, encoding='utf-8', newline='\n')
+        subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '--quiet', '-m', 'base'], check=True)
+
+        ported_setuid = (gap + 'static int handle_zygote_setresuid(uid_t ruid) {\n    return 0;\n}\n\n'
+                         + susfs.NOVA_SETUID_MANAGER_THEIRS + '\n'
+                         + susfs.NOVA_SETUID_MARK_THEIRS + '        ksu_install_fd();\n        return 0;\n    }\n\n'
+                         + susfs.NOVA_SETUID_ALLOW_THEIRS + '    }\n\n    return 0;\n}\n' + gap)
+        ported_profile = gap + 'int escape(void)\n{\n    set_flag();\n\n    setup_mount_ns();\n}\n' + gap
+        ported_runtime = (gap + 'int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value)\n{\n'
+                          '    if (*type == EV_KEY && *code == KEY_VOLUMEDOWN) {\n'
+                          '        if (*value) {\n            if (is_volumedown_enough(volumedown_pressed_count))\n'
+                          '                return 0;\n            volumedown_pressed_count += 1;\n'
+                          '        }\n    }\n\n'
+                          '    return 0;\n}\n' + gap)
+        (repo / 'kernel/hook/setuid_hook.c').write_text(ported_setuid, encoding='utf-8', newline='\n')
+        (repo / 'kernel/policy/app_profile.c').write_text(ported_profile, encoding='utf-8', newline='\n')
+        (repo / 'kernel/runtime/ksud_integration.c').write_text(ported_runtime, encoding='utf-8', newline='\n')
+        patch_file = self.directory / 'sukisu-susfs23-nova.patch'
+        patch_file.write_text(
+            subprocess.run(['git', '-C', str(repo), 'diff', '--full-index'],
+                           capture_output=True, text=True, check=True).stdout,
+            encoding='utf-8', newline='\n',
+        )
+        subprocess.run(['git', '-C', str(repo), 'reset', '--hard', '--quiet', 'HEAD'], check=True)
+
+        head_setuid = (gap + 'int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)\n{\n'
+                       '    // we rely on the fact that zygote always call setresuid(3) with same uids\n\n'
+                       + susfs.NOVA_SETUID_MANAGER_OURS + '\n'
+                       + susfs.NOVA_SETUID_MARK_OURS + '        ksu_install_fd();\n        return 0;\n    }\n\n'
+                       + susfs.NOVA_SETUID_ALLOW_OURS + '    }\n\n    // Handle kernel umount\n    return 0;\n}\n' + gap)
+        head_profile = (gap + 'int escape(void)\n{\n    set_flag();\n\n'
+                        + susfs.NOVA_PROFILE_MARK_OURS + '    setup_mount_ns();\n}\n' + gap)
+        head_runtime = base_runtime.replace('    return 0;\n}\n', susfs.NOVA_VOLUMEUP_NATIVE + '\n    return 0;\n}\n', 1)
+        (repo / 'kernel/hook/setuid_hook.c').write_text(head_setuid, encoding='utf-8', newline='\n')
+        (repo / 'kernel/policy/app_profile.c').write_text(head_profile, encoding='utf-8', newline='\n')
+        (repo / 'kernel/runtime/ksud_integration.c').write_text(head_runtime, encoding='utf-8', newline='\n')
+        subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'commit', '--quiet', '-m', 'head'], check=True)
+
+        susfs.git(repo, '-c', 'merge.conflictStyle=diff3', 'apply', '--3way', str(patch_file))
+        self.assertTrue(susfs.resolve_nova_port_conflicts(repo, reverse=False))
+        self.assertEqual(susfs.git(repo, 'ls-files', '--unmerged').stdout.strip(), '')
+        self.assertTrue(susfs.adapt_nova_volumeup_input_hook(repo, reverse=False))
+        self.assertIn('handle_zygote_next_setresuid', (repo / 'kernel/hook/setuid_hook.c').read_text('utf-8'))
+        self.assertNotIn('ksu_mark_task', (repo / 'kernel/hook/setuid_hook.c').read_text('utf-8'))
+        self.assertNotIn('ksu_mark_task', (repo / 'kernel/policy/app_profile.c').read_text('utf-8'))
+        self.assertNotIn('ksu_stop_input_hook_runtime', (repo / 'kernel/runtime/ksud_integration.c').read_text('utf-8'))
+        self.assertIn(susfs.NOVA_VOLUMEUP_DIRECT, (repo / 'kernel/runtime/ksud_integration.c').read_text('utf-8'))
+
+        self.assertTrue(susfs.adapt_nova_volumeup_input_hook(repo, reverse=True))
+        susfs.git(repo, '-c', 'merge.conflictStyle=diff3', 'apply', '--reverse', '--3way', str(patch_file))
+        self.assertTrue(susfs.resolve_nova_port_conflicts(repo, reverse=True))
+        self.assertEqual(susfs.git(repo, 'ls-files', '--unmerged').stdout.strip(), '')
+        self.assertEqual(susfs.git(repo, 'diff', 'HEAD').stdout, '')
+
 
 class NativeNovaSelinuxTests(unittest.TestCase):
     NATIVE = '''#include "hook/lsm_hook.h"

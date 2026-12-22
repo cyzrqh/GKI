@@ -320,7 +320,12 @@ def verify_integration(repository: Path) -> None:
         current = strip_comments_and_literals((source / 'hook/setuid_hook.c').read_text(encoding='utf-8'))
         if len(re.findall(r'\bpr_info\s*\(', current)) > len(re.findall(r'\bpr_info\s*\(', original)):
             raise ValueError('SUSFS hook port must preserve upstream setuid logging cleanup')
-    verify_blacklist_lifecycle(core, (source / "runtime/ksud_integration.c").read_text(encoding="utf-8"))
+    runtime = (source / "runtime/ksud_integration.c").read_text(encoding="utf-8")
+    verify_blacklist_lifecycle(core, runtime)
+    runtime_code = strip_comments_and_literals(runtime)
+    if (re.search(r"\bksu_stop_input_hook_runtime\s*\(", runtime_code)
+            and not re.search(r"\bvoid\s+ksu_stop_input_hook_runtime\s*\(", runtime_code)):
+        raise ValueError("SukiSU direct-hook input handler cannot call unlinked ksu_stop_input_hook_runtime")
     original_blacklist = git(repository, "diff", "--quiet", "HEAD", "--",
                              "kernel/feature/module_blacklist.c", "kernel/feature/module_blacklist.h")
     if original_blacklist.returncode:
@@ -463,10 +468,140 @@ NOVA_HIDE_DIRECT_COMMENT = (
     '    // The paired SUSFS kernel connects context, access, and procattr directly.\n'
     "    // Keep Nova's independent inode label operation and its native fallback.\n"
 )
+NOVA_SETUID_MANAGER_OURS = '''    if (unlikely(is_uid_manager(new_uid))) {
+        spin_lock_irq(&current->sighand->siglock);
+        ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+        spin_unlock_irq(&current->sighand->siglock);
+'''
+NOVA_SETUID_MANAGER_BASE = '''    if (unlikely(is_uid_manager(new_uid))) {
+        spin_lock_irq(&current->sighand->siglock);
+        ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+        ksu_set_task_tracepoint_flag(current);
+        spin_unlock_irq(&current->sighand->siglock);
+'''
+NOVA_SETUID_MANAGER_THEIRS = '''static int handle_zygote_next_setresuid(uid_t ruid) {
+    // Check if spawned process is isolated service first, and force to do umount if so
+    if (is_isolated_process(ruid)) {
+        susfs_set_current_proc_no_su();
+        susfs_set_current_proc_umounted();
+        susfs_set_current_proc_umounted_for_zygote_next();
+        goto do_susfs_work;
+    }
+'''
+NOVA_SETUID_MARK_OURS = '        ksu_mark_task(current, true);\n'
+NOVA_SETUID_MARK_THEIRS = '''    // - Since ksu maanger app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
+    //   will always return true, that's why we need to explicitly check if new_uid belongs to
+    //   ksu manager.
+    // - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
+    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
+        disable_seccomp();
+'''
+NOVA_SETUID_ALLOW_OURS = '''    if (ksu_is_allow_uid_for_current(new_uid)) {
+        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {
+            spin_lock_irq(&current->sighand->siglock);
+            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+            spin_unlock_irq(&current->sighand->siglock);
+        }
+        ksu_mark_task(current, true);
+    } else {
+        ksu_unmark_current();
+'''
+NOVA_SETUID_ALLOW_BASE = '''    if (ksu_is_allow_uid_for_current(new_uid)) {
+        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {
+            spin_lock_irq(&current->sighand->siglock);
+            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+            spin_unlock_irq(&current->sighand->siglock);
+        }
+        ksu_set_task_tracepoint_flag(current);
+    } else {
+        ksu_clear_task_tracepoint_flag_if_needed(current);
+'''
+NOVA_SETUID_ALLOW_THEIRS = '''    // - Check if spawned process is normal user app and needs to be umounted
+    // - Now app_profile for webview_zygote is available in KernelSU manager
+    if (likely(is_appuid(ruid) && ksu_uid_should_umount(ruid))) {
+        susfs_set_current_proc_no_su();
+        susfs_set_current_proc_umounted();
+        susfs_set_current_proc_umounted_for_zygote_next();
+        goto do_susfs_work;
+    }
+
+    // Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
+    if (ksu_is_allow_uid_for_current(ruid)) {
+        disable_seccomp();
+        return 0;
+    }
+
+    // Process not umounted but also root not allowed
+    susfs_set_current_proc_no_su();
+    return 0;
+
+do_susfs_work:
+    {
+        // Do not umount here as we are in init namespace now
+
+        // Handle extra susfs work
+        ksu_handle_extra_susfs_work();
+'''
+NOVA_PROFILE_MARK_OURS = '''    rcu_read_lock();
+    for_each_thread (p, t) {
+        ksu_mark_task(t, true);
+    }
+    rcu_read_unlock();
+
+'''
+NOVA_PROFILE_MARK_BASE = '''    for_each_thread (p, t) {
+        ksu_set_task_tracepoint_flag(t);
+    }
+
+'''
+NOVA_VOLUMEUP_NATIVE = '''    if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
+        int val = *value;
+        if (val) {
+            // key pressed, count it
+            volumeup_pressed_count += 1;
+            if (is_volumeup_enough(volumeup_pressed_count)) {
+                ksu_stop_input_hook_runtime();
+            }
+        }
+    }
+'''
+NOVA_VOLUMEUP_DIRECT = '''    if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
+        int val = *value;
+        if (val) {
+            if (is_volumeup_enough(volumeup_pressed_count))
+                return 0;
+            // key pressed, count it
+            volumeup_pressed_count += 1;
+        }
+    }
+'''
+
+
+def adapt_nova_volumeup_input_hook(repository: Path, *, reverse: bool = False) -> bool:
+    """Keep direct-hook input handling free of removed kprobe teardown calls."""
+    relative = 'kernel/runtime/ksud_integration.c'
+    path = repository / relative
+    if path.is_symlink() or not path.is_file():
+        return False
+    head = git(repository, 'show', 'HEAD:' + relative)
+    if head.returncode or NOVA_VOLUMEUP_NATIVE not in head.stdout:
+        return False
+    current = path.read_text(encoding='utf-8')
+    if reverse:
+        if current.count(NOVA_VOLUMEUP_DIRECT) != 1:
+            return False
+        updated = current.replace(NOVA_VOLUMEUP_DIRECT, NOVA_VOLUMEUP_NATIVE, 1)
+    else:
+        if ('void ksu_stop_input_hook_runtime(' in current
+                or current.count(NOVA_VOLUMEUP_NATIVE) != 1):
+            return False
+        updated = current.replace(NOVA_VOLUMEUP_NATIVE, NOVA_VOLUMEUP_DIRECT, 1)
+    path.write_text(updated, encoding='utf-8', newline='\n')
+    return git(repository, 'add', '--', relative).returncode == 0
 
 
 def resolve_nova_port_conflicts(repository: Path, *, reverse: bool = False) -> bool:
-    """Adapt Nova's reviewed SUSFS direct-hook port across upstream init and kallsyms updates."""
+    """Adapt Nova's reviewed SUSFS direct-hook port across upstream init, kallsyms, and task-mark updates."""
     conflict = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
                           r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
     unmerged = git(repository, 'diff', '--name-only', '--diff-filter=U').stdout.splitlines()
@@ -510,6 +645,39 @@ def resolve_nova_port_conflicts(repository: Path, *, reverse: bool = False) -> b
             if git(repository, 'add', '--', 'kernel/feature/selinux_hide.c').returncode:
                 return False
             changed = True
+        if 'kernel/hook/setuid_hook.c' in unmerged:
+            path = repository / 'kernel/hook/setuid_hook.c'
+            text = path.read_text(encoding='utf-8')
+            matches = list(conflict.finditer(text))
+            if (len(matches) != 3 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 3
+                    or matches[0].groups() != (NOVA_SETUID_MANAGER_OURS, NOVA_SETUID_MANAGER_BASE, NOVA_SETUID_MANAGER_THEIRS)
+                    or matches[1].groups() != (NOVA_SETUID_MARK_OURS, '', NOVA_SETUID_MARK_THEIRS)
+                    or matches[2].groups() != (NOVA_SETUID_ALLOW_OURS, NOVA_SETUID_ALLOW_BASE, NOVA_SETUID_ALLOW_THEIRS)):
+                return False
+            updated = (text[:matches[0].start()] + NOVA_SETUID_MANAGER_THEIRS
+                       + text[matches[0].end():matches[1].start()] + NOVA_SETUID_MARK_THEIRS
+                       + text[matches[1].end():matches[2].start()] + NOVA_SETUID_ALLOW_THEIRS
+                       + text[matches[2].end():])
+            if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+                return False
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            if git(repository, 'add', '--', 'kernel/hook/setuid_hook.c').returncode:
+                return False
+            changed = True
+        if 'kernel/policy/app_profile.c' in unmerged:
+            path = repository / 'kernel/policy/app_profile.c'
+            text = path.read_text(encoding='utf-8')
+            matches = list(conflict.finditer(text))
+            if (len(matches) != 1 or len(re.findall(r'^<<<<<<< ', text, re.M)) != 1
+                    or matches[0].groups() != (NOVA_PROFILE_MARK_OURS, NOVA_PROFILE_MARK_BASE, '')):
+                return False
+            updated = text[:matches[0].start()] + text[matches[0].end():]
+            if re.search(r'^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', updated, re.M):
+                return False
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            if git(repository, 'add', '--', 'kernel/policy/app_profile.c').returncode:
+                return False
+            changed = True
         return changed
 
     head_init = git(repository, 'show', 'HEAD:kernel/core/init.c')
@@ -521,6 +689,26 @@ def resolve_nova_port_conflicts(repository: Path, *, reverse: bool = False) -> b
         if text.count(NOVA_INIT_INCLUDES_BASE) == 1 and text.count(late_anchor) == 1:
             updated = text.replace(NOVA_INIT_INCLUDES_BASE, NOVA_INIT_INCLUDES_OURS, 1).replace(
                 late_anchor, late_restored, 1)
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            changed = True
+    head_setuid = git(repository, 'show', 'HEAD:kernel/hook/setuid_hook.c')
+    if (head_setuid.returncode == 0 and NOVA_SETUID_MANAGER_OURS in head_setuid.stdout
+            and NOVA_SETUID_ALLOW_OURS in head_setuid.stdout and 'kernel/hook/setuid_hook.c' not in unmerged):
+        path = repository / 'kernel/hook/setuid_hook.c'
+        text = path.read_text(encoding='utf-8')
+        manager_base = NOVA_SETUID_MANAGER_BASE + '\n        ksu_install_fd();\n'
+        manager_ours = NOVA_SETUID_MANAGER_OURS + '\n' + NOVA_SETUID_MARK_OURS + '        ksu_install_fd();\n'
+        if text.count(manager_base) == 1 and text.count(NOVA_SETUID_ALLOW_BASE) == 1:
+            updated = text.replace(manager_base, manager_ours, 1).replace(
+                NOVA_SETUID_ALLOW_BASE, NOVA_SETUID_ALLOW_OURS, 1)
+            path.write_text(updated, encoding='utf-8', newline='\n')
+            changed = True
+    head_profile = git(repository, 'show', 'HEAD:kernel/policy/app_profile.c')
+    if head_profile.returncode == 0 and NOVA_PROFILE_MARK_OURS in head_profile.stdout and 'kernel/policy/app_profile.c' not in unmerged:
+        path = repository / 'kernel/policy/app_profile.c'
+        text = path.read_text(encoding='utf-8')
+        if text.count(NOVA_PROFILE_MARK_BASE) == 1:
+            updated = text.replace(NOVA_PROFILE_MARK_BASE, NOVA_PROFILE_MARK_OURS, 1)
             path.write_text(updated, encoding='utf-8', newline='\n')
             changed = True
     if 'kernel/feature/selinux_hide.c' in unmerged:
@@ -550,6 +738,8 @@ def apply_three_way_port(repository: Path, candidates: list[Path]) -> bool | Non
     from snapshot_ksu_source import temporary_directory
     from additional_manager_integration import resolve_policy_sid_addition
     def apply_candidate(checked: Path, candidate: Path, *, reverse: bool = False) -> bool:
+        if reverse and candidate.name == 'sukisu-susfs23-nova.patch':
+            adapt_nova_volumeup_input_hook(checked, reverse=True)
         args = ('--reverse',) if reverse else ()
         applied = git(checked, '-c', 'merge.conflictStyle=diff3', 'apply', *args, '--3way', str(candidate))
         unmerged = git(checked, 'ls-files', '--unmerged')
@@ -558,8 +748,11 @@ def apply_three_way_port(repository: Path, candidates: list[Path]) -> bool | Non
         if not unmerged.stdout.strip():
             if applied.returncode != 0:
                 return False
-            if reverse and candidate.name == 'sukisu-susfs23-nova.patch':
-                resolve_nova_port_conflicts(checked, reverse=True)
+            if candidate.name == 'sukisu-susfs23-nova.patch':
+                if reverse:
+                    resolve_nova_port_conflicts(checked, reverse=True)
+                else:
+                    adapt_nova_volumeup_input_hook(checked, reverse=False)
             return True
         # Both can occur together: an upstream inode-init addition beside a
         # whitespace hunk, and a new policy sequence beside the SUSFS SID hook.
@@ -567,8 +760,11 @@ def apply_three_way_port(repository: Path, candidates: list[Path]) -> bool | Non
         if candidate.name == 'sukisu-susfs23-nova.patch':
             resolve_nova_port_conflicts(checked, reverse=reverse)
         unmerged = git(checked, 'ls-files', '--unmerged')
-        return not unmerged.returncode and (not unmerged.stdout.strip()
+        resolved = not unmerged.returncode and (not unmerged.stdout.strip()
             or resolve_whitespace_additions(checked, patch_files(candidate)))
+        if resolved and not reverse and candidate.name == 'sukisu-susfs23-nova.patch':
+            adapt_nova_volumeup_input_hook(checked, reverse=False)
+        return resolved
     reference = git(repository, "rev-parse", "HEAD")
     if reference.returncode:
         return None

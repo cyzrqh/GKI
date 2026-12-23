@@ -2,7 +2,7 @@
   "acknowledged_heads": {
     "bakasu": {
       "branch": "main",
-      "head": "3048ad8f707e6b72bb9f49da910a1a8e703f085a",
+      "head": "ed005f8dd0eef218ec2b8b7f06a22004797a9c09",
       "prerelease": null,
       "release": {
         "commit": "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac",
@@ -11,15 +11,15 @@
     },
     "finasu": {
       "branch": "master",
-      "head": "2021267c6a532ebe46354cfeb6211baf15919d13",
+      "head": "19ab34b16668c09dc62a544b1d6f500712c61807",
       "release": {
-        "commit": "2021267c6a532ebe46354cfeb6211baf15919d13",
-        "tag": "v2.0.6"
+        "commit": "19ab34b16668c09dc62a544b1d6f500712c61807",
+        "tag": "v2.1.1"
       }
     },
     "kernelsu": {
       "branch": "main",
-      "head": "aa2bf79f14b2ccb416f6e9cf5cc7ff3d76210e15",
+      "head": "dc48a9d7b929957d5d0204390aaa1d4f6e37f8e6",
       "release": {
         "commit": "fdd2012b811825045f757d6dc502707558f140f7",
         "tag": "v3.3.2"
@@ -35,15 +35,15 @@
     },
     "kowsu": {
       "branch": "master",
-      "head": "05fa1d8f58f9f31146c317c2e3ecd92eddf8101e",
+      "head": "df4de3f2aaabdcbf87397c1e494996820ef22328",
       "release": null
     },
     "sukisu_branch": "main",
     "sukisu_development": null,
-    "sukisu_head": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+    "sukisu_head": "0635e35c6e6348f3be3502b1cadc56dfa9684ba5",
     "sukisu_release": {
-      "commit": "39feda0cf136951f8908cbc39e42b0128b4468db",
-      "tag": "v3.0.0-r1"
+      "commit": "1c7a221d1b6fe8bc673376c7591b9b4cacf769e9",
+      "tag": "v3.0.1"
     },
     "susfs": {
       "android12-5.10": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
@@ -66,25 +66,25 @@
   },
   "changes": [
     {
-      "candidate": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+      "candidate": "0635e35c6e6348f3be3502b1cadc56dfa9684ba5",
       "current": "17ff94d9da24d589a9705227fdda39a1c9045698",
       "ref": "main",
       "source": "SukiSU",
-      "url": "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/commit/fa770b1f0f3069a19a5e46a4389e6b32a11efb46"
+      "url": "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/commit/0635e35c6e6348f3be3502b1cadc56dfa9684ba5"
     },
     {
-      "candidate": "39feda0cf136951f8908cbc39e42b0128b4468db",
+      "candidate": "1c7a221d1b6fe8bc673376c7591b9b4cacf769e9",
       "current": "17ff94d9da24d589a9705227fdda39a1c9045698",
-      "ref": "v3.0.0-r1",
+      "ref": "v3.0.1",
       "source": "SukiSU release",
-      "url": "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases/tag/v3.0.0-r1"
+      "url": "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases/tag/v3.0.1"
     },
     {
-      "candidate": "3048ad8f707e6b72bb9f49da910a1a8e703f085a",
+      "candidate": "ed005f8dd0eef218ec2b8b7f06a22004797a9c09",
       "current": "",
       "ref": "main",
       "source": "BakaSU",
-      "url": "https://github.com/Baka-SU/BakaSU/commit/3048ad8f707e6b72bb9f49da910a1a8e703f085a"
+      "url": "https://github.com/Baka-SU/BakaSU/commit/ed005f8dd0eef218ec2b8b7f06a22004797a9c09"
     },
     {
       "candidate": "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac",
@@ -143,11 +143,11 @@
       "url": "https://github.com/KernelSU-Next/KernelSU-Next/releases/tag/v3.4.2"
     },
     {
-      "candidate": "aa2bf79f14b2ccb416f6e9cf5cc7ff3d76210e15",
+      "candidate": "dc48a9d7b929957d5d0204390aaa1d4f6e37f8e6",
       "current": "",
       "ref": "main",
       "source": "KernelSU",
-      "url": "https://github.com/tiann/KernelSU/commit/aa2bf79f14b2ccb416f6e9cf5cc7ff3d76210e15"
+      "url": "https://github.com/tiann/KernelSU/commit/dc48a9d7b929957d5d0204390aaa1d4f6e37f8e6"
     },
     {
       "candidate": "fdd2012b811825045f757d6dc502707558f140f7",
@@ -157,32 +157,32 @@
       "url": "https://github.com/tiann/KernelSU/releases/tag/v3.3.2"
     },
     {
-      "candidate": "05fa1d8f58f9f31146c317c2e3ecd92eddf8101e",
+      "candidate": "df4de3f2aaabdcbf87397c1e494996820ef22328",
       "current": "",
       "ref": "master",
       "source": "KowSU",
-      "url": "https://github.com/KOWX712/KernelSU/commit/05fa1d8f58f9f31146c317c2e3ecd92eddf8101e"
+      "url": "https://github.com/KOWX712/KernelSU/commit/df4de3f2aaabdcbf87397c1e494996820ef22328"
     },
     {
-      "candidate": "2021267c6a532ebe46354cfeb6211baf15919d13",
+      "candidate": "19ab34b16668c09dc62a544b1d6f500712c61807",
       "current": "",
       "ref": "master",
       "source": "FinaSU",
-      "url": "https://github.com/LyraVoid/FinaSU/commit/2021267c6a532ebe46354cfeb6211baf15919d13"
+      "url": "https://github.com/LyraVoid/FinaSU/commit/19ab34b16668c09dc62a544b1d6f500712c61807"
     },
     {
-      "candidate": "2021267c6a532ebe46354cfeb6211baf15919d13",
+      "candidate": "19ab34b16668c09dc62a544b1d6f500712c61807",
       "current": "",
-      "ref": "v2.0.6",
+      "ref": "v2.1.1",
       "source": "FinaSU release",
-      "url": "https://github.com/LyraVoid/FinaSU/releases/tag/v2.0.6"
+      "url": "https://github.com/LyraVoid/FinaSU/releases/tag/v2.1.1"
     }
   ],
   "schema_version": 1,
   "sources": {
     "bakasu": {
       "branch": "main",
-      "head": "3048ad8f707e6b72bb9f49da910a1a8e703f085a",
+      "head": "ed005f8dd0eef218ec2b8b7f06a22004797a9c09",
       "prerelease": null,
       "release": {
         "commit": "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac",
@@ -191,15 +191,15 @@
     },
     "finasu": {
       "branch": "master",
-      "head": "2021267c6a532ebe46354cfeb6211baf15919d13",
+      "head": "19ab34b16668c09dc62a544b1d6f500712c61807",
       "release": {
-        "commit": "2021267c6a532ebe46354cfeb6211baf15919d13",
-        "tag": "v2.0.6"
+        "commit": "19ab34b16668c09dc62a544b1d6f500712c61807",
+        "tag": "v2.1.1"
       }
     },
     "kernelsu": {
       "branch": "main",
-      "head": "aa2bf79f14b2ccb416f6e9cf5cc7ff3d76210e15",
+      "head": "dc48a9d7b929957d5d0204390aaa1d4f6e37f8e6",
       "release": {
         "commit": "fdd2012b811825045f757d6dc502707558f140f7",
         "tag": "v3.3.2"
@@ -215,18 +215,18 @@
     },
     "kowsu": {
       "branch": "master",
-      "head": "05fa1d8f58f9f31146c317c2e3ecd92eddf8101e",
+      "head": "df4de3f2aaabdcbf87397c1e494996820ef22328",
       "release": null
     },
     "schema_version": 1,
     "sukisu": {
       "branch": "main",
       "development": null,
-      "head": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+      "head": "0635e35c6e6348f3be3502b1cadc56dfa9684ba5",
       "release": {
-        "commit": "39feda0cf136951f8908cbc39e42b0128b4468db",
+        "commit": "1c7a221d1b6fe8bc673376c7591b9b4cacf769e9",
         "newer_than_baseline": true,
-        "tag": "v3.0.0-r1"
+        "tag": "v3.0.1"
       }
     },
     "susfs": {

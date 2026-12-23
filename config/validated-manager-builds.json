@@ -3,17 +3,17 @@
   "channels": {
     "SukiSU": {
       "Stable(标准)": {
-        "reference": "39feda0cf136951f8908cbc39e42b0128b4468db",
-        "source_branch": "v3.0.0-r1"
+        "reference": "1c7a221d1b6fe8bc673376c7591b9b4cacf769e9",
+        "source_branch": "v3.0.1"
       },
       "Latest(最新)": {
-        "reference": "fa770b1f0f3069a19a5e46a4389e6b32a11efb46",
+        "reference": "0635e35c6e6348f3be3502b1cadc56dfa9684ba5",
         "source_branch": "main"
       }
     },
     "BakaSU": {
       "Latest(最新)": {
-        "reference": "3048ad8f707e6b72bb9f49da910a1a8e703f085a",
+        "reference": "ed005f8dd0eef218ec2b8b7f06a22004797a9c09",
         "source_branch": "main"
       },
       "Stable(标准)": {
@@ -49,11 +49,11 @@
     },
     "FinaSU": {
       "Stable(标准)": {
-        "reference": "2021267c6a532ebe46354cfeb6211baf15919d13",
-        "source_branch": "v2.0.6"
+        "reference": "19ab34b16668c09dc62a544b1d6f500712c61807",
+        "source_branch": "v2.1.1"
       },
       "Latest(最新)": {
-        "reference": "2021267c6a532ebe46354cfeb6211baf15919d13",
+        "reference": "19ab34b16668c09dc62a544b1d6f500712c61807",
         "source_branch": "master"
       }
     }

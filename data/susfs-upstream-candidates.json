@@ -4,28 +4,28 @@
   "policy": "same-build-tree-v1",
   "candidates": {
     "android12-5.10": {
-      "build_tree_sha256": "44e4dff93c243fc624fcbdc4f6946516d6fb0f36eb6afcd03ddfeb56df1ae36a",
-      "ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+      "build_tree_sha256": "5eb766cd3a98381105ff6d8d80ac40a253f5260aa58bae7efc854f0b307b01f0",
+      "ref": "10182e277155b9b9f3875f1578711ab87da3c991",
       "version": "v2.4.0"
     },
     "android13-5.15": {
-      "build_tree_sha256": "b104080d938bf03a9767c6c279abc29c8124c75f8d670493bf896050428b4f0d",
-      "ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+      "build_tree_sha256": "042f05ec370b749ac1a1470f4020ddf82e40352093e76d109bc4e38d577b89b4",
+      "ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
       "version": "v2.4.0"
     },
     "android14-6.1": {
-      "build_tree_sha256": "6d3dbfaf7bf93021b7820991369308371b9922f340654705047ae7723af5233d",
-      "ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+      "build_tree_sha256": "eb90362d68c046ae86024551851c4109ac89fec9513d1f9c5d15e4e08589fd72",
+      "ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
       "version": "v2.4.0"
     },
     "android15-6.6": {
-      "build_tree_sha256": "97ac90b682c312b4e64f5c52a054e64c21b4a738b8ed806327d6c23dcba15efa",
-      "ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+      "build_tree_sha256": "67e388454dff9e5436042e36af6e5fcfb036b6a7fe5e993a5e4836eeed000eb5",
+      "ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
       "version": "v2.4.0"
     },
     "android16-6.12": {
-      "build_tree_sha256": "634cb9168f158aaeb0780425920c3776d9e9ec6f1fb8c73f8e8d58645b992352",
-      "ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+      "build_tree_sha256": "206c9b525b2a964cc19379ac78d8862f9fb13cb81006034250314caf0c0fe4df",
+      "ref": "645cbae074d0c2d13490af771ec35326e399e816",
       "version": "v2.4.0"
     }
   },
@@ -33,35 +33,35 @@
     "SukiSU": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
@@ -70,35 +70,35 @@
     "KernelSU-Next": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
@@ -107,35 +107,35 @@
     "KernelSU": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
@@ -144,35 +144,35 @@
     "KowSU": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
@@ -181,35 +181,35 @@
     "BakaSU": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
@@ -218,35 +218,35 @@
     "FinaSU": {
       "android12-5.10": {
         "selected_ref": "5436438b5cc77f146e04f71070da153dabe17a9d",
-        "candidate_ref": "6f9968f20f0afa11a21f40ed159262c3b3881c73",
+        "candidate_ref": "10182e277155b9b9f3875f1578711ab87da3c991",
         "selected_build_tree_sha256": "77be2b08a713fc2d8c3745a81b2672e25992d39f1daaed2c1c4e1404d5eb7384",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android13-5.15": {
         "selected_ref": "fe943d15ec6a1891f7a360bf210589bdffe4e318",
-        "candidate_ref": "50603784323cff57fac4bd751429c6b7b88b83dd",
+        "candidate_ref": "c5bef918803b70f1852cdd954665cddc1d8d7c6e",
         "selected_build_tree_sha256": "ff20795a35976ed415c5abfbb829f803d070b8792f1d856059d7195afeb14c86",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android14-6.1": {
         "selected_ref": "69b8e734920b8f9ed885ab8d112969719698e242",
-        "candidate_ref": "a660a45bb3c41394d62a91b505e003f0ee6c59f5",
+        "candidate_ref": "7489a211543e2a2b22f95d3c2f971ba642ecbe31",
         "selected_build_tree_sha256": "09a72c27e979cfa87b62b63f359c39a433ea80f49aeb75885c508d3d69253a81",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android15-6.6": {
         "selected_ref": "ec03d0c73b821afa1d5037d6d493216f59744fcb",
-        "candidate_ref": "5391c3b97e52e2b3554893cec6ee57f9f921dd61",
+        "candidate_ref": "07b2a14499589df95de0cec1acb9d65054ba118e",
         "selected_build_tree_sha256": "e75b36bb018d5a665b5021c1a7504eb17d8e3c91e732a0acd581235dc1d2d9d0",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"
       },
       "android16-6.12": {
         "selected_ref": "395a8c0c88d348e9fe7c14f66a456fde4653287c",
-        "candidate_ref": "89d77f3575e626ee6ad9f820de5b8ee24ca87951",
+        "candidate_ref": "645cbae074d0c2d13490af771ec35326e399e816",
         "selected_build_tree_sha256": "78be72318f0a2aecfa81150495b467c8961d1bd3fb19b99623661851547b6c57",
         "status": "pending_adaptation",
         "reason": "build-tree-changed"

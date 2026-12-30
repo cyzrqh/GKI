@@ -112,6 +112,32 @@ def _fina_navigation(main: str, preview: str | None) -> tuple[str, str | None]:
     return main, preview
 
 
+def _next_app_navigation(navigation: str, display: str, namespace: str) -> tuple[str, str]:
+    """Register the Next Navigation 3 tab in the same order as the bottom bar."""
+    def insert_before(text, marker, entry):
+        match = re.search(r'(?m)^([ \t]*)' + re.escape(marker), text)
+        if not match or text.count(marker) != 1:
+            raise ValueError('Review changed KernelSU-Next navigation entry: ' + marker)
+        return text[:match.start()] + textwrap.indent(entry, match[1]) + text[match.start():]
+
+    if ('private val topLevelDestinations = listOf(' not in navigation
+            or 'LocalNavigationTabActive provides active' not in display
+            or 'GkiKpmScreenDestination' in navigation or 'GkiKpmScreenDestination' in display):
+        raise ValueError('Review the KernelSU-Next tab navigator before adding KPM')
+    navigation = insert_before(navigation, '@Parcelize data object SuperUserScreenDestination : AppDestination\n',
+        '@Parcelize data object GkiKpmScreenDestination : AppDestination\n')
+    navigation = insert_before(navigation, 'SuperUserScreenDestination,\n', 'GkiKpmScreenDestination,\n')
+    # The pager precomposes inactive tabs. Start the screen's initial refresh
+    # only when the user actually selects KPM.
+    display = insert_before(display, 'SuperUserScreenDestination -> SuperUserScreen(',
+        'GkiKpmScreenDestination -> {\n'
+        '    if (LocalNavigationTabActive.current) {\n'
+        '        ' + namespace + '.ui.kpm.GkiKpmScreen()\n'
+        '    }\n'
+        '}\n')
+    return navigation, display
+
+
 def manager_ui_plan(source: Path, reference: str, variant: str) -> dict[str, bytes]:
     from additional_manager_kpm import replace_one
     files = subprocess.check_output(['git', '-C', str(source), 'ls-tree', '-r', '--name-only', reference],
@@ -148,21 +174,31 @@ def manager_ui_plan(source: Path, reference: str, variant: str) -> dict[str, byt
     if variant == 'KernelSU-Next':
         name = java + '/ui/screen/BottomBarDestination.kt'
         text = read(name)
-        text = replace_one(text, 'import com.ramcosta.composedestinations.spec.DirectionDestinationSpec',
-            'import com.ramcosta.composedestinations.generated.destinations.GkiKpmScreenDestination\n'
-            'import com.ramcosta.composedestinations.spec.DirectionDestinationSpec')
+        legacy = 'import com.ramcosta.composedestinations.spec.DirectionDestinationSpec'
+        if 'val direction: AppDestination,' in text:
+            nav = java + '/ui/navigation/AppNavigation.kt'
+            display = java + '/ui/navigation/AppNavDisplay.kt'
+            if (nav not in files or display not in files or legacy in text
+                    or 'import ' + namespace + '.ui.navigation.*' not in text):
+                raise ValueError('Review the KernelSU-Next AppDestination navigation layout')
+            navigation, content = _next_app_navigation(read(nav), read(display), namespace)
+            put(nav, navigation)
+            put(display, content)
+        else:
+            # Older releases use Compose Destinations to generate the route.
+            text = replace_one(text, legacy,
+                'import com.ramcosta.composedestinations.generated.destinations.GkiKpmScreenDestination\n' + legacy)
+            wrapper = ('package ' + namespace + '.ui.screen\n\n'
+                'import androidx.compose.runtime.Composable\n'
+                'import com.ramcosta.composedestinations.annotation.Destination\n'
+                'import com.ramcosta.composedestinations.annotation.RootGraph\n\n'
+                '@Destination<RootGraph>\n@Composable\nfun GkiKpmScreen() {\n'
+                '    ' + namespace + '.ui.kpm.GkiKpmScreen()\n}\n')
+            put(java + '/ui/screen/GkiKpmScreen.kt', wrapper)
         text = replace_one(text, '    SuperUser(',
             '    Kpm(GkiKpmScreenDestination, R.string.gki_kpm_title, Icons.Filled.Memory, Icons.Outlined.Memory, true),\n'
             '    SuperUser(')
         put(name, _icon_imports(text, 'filled', 'outlined'))
-        # Use the very same generated navigation mechanism as the native tabs.
-        wrapper = ('package ' + namespace + '.ui.screen\n\n'
-            'import androidx.compose.runtime.Composable\n'
-            'import com.ramcosta.composedestinations.annotation.Destination\n'
-            'import com.ramcosta.composedestinations.annotation.RootGraph\n\n'
-            '@Destination<RootGraph>\n@Composable\nfun GkiKpmScreen() {\n'
-            '    ' + namespace + '.ui.kpm.GkiKpmScreen()\n}\n')
-        put(java + '/ui/screen/GkiKpmScreen.kt', wrapper)
     else:
         candidates = [p for p in files if p.endswith(('/BottomBarMiuix.kt', '/BottomBar.kt'))
                       and 'enum class BottomBarDestination(' in read(p)]

@@ -41,24 +41,32 @@ class AdditionalKpmTests(unittest.TestCase):
         for script in ('build_sukisu_manager.sh', 'build_bakasu_manager.sh', 'build_additional_manager.sh'):
             self.assertIn('manager_ui_defaults.py', (ROOT / 'tools' / script).read_text(encoding='utf-8'))
 
-    def test_next_uses_collected_output_and_closes_its_native_shell_on_errors(self):
-        java = 'manager/app/src/main/java/example/manager'
+    def next_plan(self, navigation):
+        ui = 'manager/app/src/main/java/example/manager/ui/'
         files = {
-            java + '/ui/MainActivity.kt': 'package example.manager.ui\n',
-            java + '/ui/theme/Theme.kt': 'MaterialTheme(content = content)\n',
-            java + '/ui/util/KsuCli.kt': 'fun createRootShell() = nativeShell()\n',
-            java + '/ui/screen/BottomBarDestination.kt':
-                'import com.ramcosta.composedestinations.spec.DirectionDestinationSpec\n'
-                'enum class BottomBarDestination {\n    SuperUser(original),\n}\n',
+            ui + 'MainActivity.kt': 'package example.manager.ui\n',
+            ui + 'theme/Theme.kt': 'MaterialTheme(content = content)\n',
+            ui + 'util/KsuCli.kt': 'fun createRootShell() = nativeShell()\n',
             'manager/app/src/main/res/values/strings.xml': '<resources></resources>',
+            **{ui + path: content for path, content in navigation.items()},
         }
+
         def git_output(args, **kwargs):
             if 'ls-tree' in args:
                 return '\n'.join(files)
             return files[args[-1].split(':', 1)[1]].encode()
+
         with patch('additional_manager_kpm_ui.subprocess.check_output', side_effect=git_output):
             plan = manager_ui_plan(Path('official-next'), 'a' * 40, 'KernelSU-Next')
-        screen = plan[java + '/ui/kpm/GkiKpmScreen.kt'].decode()
+        return {name.removeprefix(ui): content.decode() for name, content in plan.items()}
+
+    def test_next_uses_collected_output_and_closes_its_native_shell_on_errors(self):
+        plan = self.next_plan({
+            'screen/BottomBarDestination.kt':
+                'import com.ramcosta.composedestinations.spec.DirectionDestinationSpec\n'
+                'enum class BottomBarDestination {\n    SuperUser(original),\n}\n',
+        })
+        screen = plan['kpm/GkiKpmScreen.kt']
         self.assertIn('.to(ArrayList<String>(), ArrayList<String>()).exec()', screen)
         self.assertIn('val shell = kpmRootOrUnavailable { createRootShell() }\n        try {', screen)
         self.assertIn('} finally {\n            shell.close()', screen)
@@ -75,10 +83,75 @@ class AdditionalKpmTests(unittest.TestCase):
         self.assertIn('"installed", "--json"', screen)
         self.assertIn('"remove", name', screen)
         self.assertIn('module.file.delete()', screen)
-        nav = plan[java + '/ui/screen/BottomBarDestination.kt'].decode()
+        nav = plan['screen/BottomBarDestination.kt']
+        self.assertIn('generated.destinations.GkiKpmScreenDestination', nav)
+        self.assertIn('@Destination<RootGraph>', plan['screen/GkiKpmScreen.kt'])
         self.assertIn('Icons.Outlined.Memory, true)', nav)
         self.assertIn('import androidx.compose.material.icons.filled.Memory', nav)
         self.assertIn('import androidx.compose.material.icons.outlined.Memory', nav)
+
+    next_navigation = {
+        'screen/BottomBarDestination.kt':
+            'import example.manager.ui.navigation.*\n'
+            'enum class BottomBarDestination(\n    val direction: AppDestination,\n) {\n'
+            '    Home(HomeScreenDestination, false),\n'
+            '    SuperUser(SuperUserScreenDestination, true),\n}\n',
+        'navigation/AppNavigation.kt':
+            'sealed interface AppDestination : Parcelable\n'
+            '@Parcelize data object SuperUserScreenDestination : AppDestination\n'
+            '        private val topLevelDestinations = listOf(\n'
+            '            HomeScreenDestination,\n'
+            '            SuperUserScreenDestination,\n'
+            '        )\n',
+        'navigation/AppNavDisplay.kt':
+            '                    when (val destination = entry.destination) {\n'
+            '                        SuperUserScreenDestination -> SuperUserScreen(scopedNavigator)\n'
+            '                    }\n'
+            '                    LocalNavigationTabActive provides active,\n',
+    }
+
+    def test_next_navigation3_registers_one_root_only_tab_and_renders_only_when_active(self):
+        plan = self.next_plan(self.next_navigation)
+        self.assertNotIn('screen/GkiKpmScreen.kt', plan)
+        self.assertNotIn('com.ramcosta.composedestinations', ''.join(plan.values()))
+        bar = plan['screen/BottomBarDestination.kt']
+        self.assertIn('Kpm(GkiKpmScreenDestination, R.string.gki_kpm_title, Icons.Filled.Memory, '
+                      'Icons.Outlined.Memory, true),\n    SuperUser(', bar)
+        nav = plan['navigation/AppNavigation.kt']
+        self.assertIn('@Parcelize data object GkiKpmScreenDestination : AppDestination\n', nav)
+        self.assertIn('HomeScreenDestination,\n            GkiKpmScreenDestination,\n'
+                      '            SuperUserScreenDestination,', nav)
+        display = plan['navigation/AppNavDisplay.kt']
+        self.assertEqual(1, display.count('GkiKpmScreenDestination ->'))
+        self.assertIn('if (LocalNavigationTabActive.current) {\n'
+                      '                                example.manager.ui.kpm.GkiKpmScreen()', display)
+        self.assertIn('SuperUserScreenDestination -> SuperUserScreen(scopedNavigator)', display)
+        self.assertIn('example.manager.Natives.isManager && example.manager.Natives.isFullFeatured()',
+                      plan['kpm/GkiKpmScreen.kt'])
+
+    def test_next_navigation3_keeps_native_dispatch_indentation(self):
+        name = 'navigation/AppNavDisplay.kt'
+        display = self.next_navigation[name].replace(' ' * 24, ' ' * 12)
+        plan = self.next_plan({**self.next_navigation, name: display})
+        self.assertIn('\n            GkiKpmScreenDestination -> {\n'
+                      '                if (LocalNavigationTabActive.current) {', plan[name])
+
+    def test_next_navigation3_rejects_incomplete_or_ambiguous_routes(self):
+        for name, anchor in (
+            ('navigation/AppNavigation.kt', '@Parcelize data object SuperUserScreenDestination : AppDestination\n'),
+            ('navigation/AppNavigation.kt', '            SuperUserScreenDestination,\n'),
+            ('navigation/AppNavDisplay.kt', '                        SuperUserScreenDestination -> SuperUserScreen(scopedNavigator)\n'),
+        ):
+            for count in (0, 2):
+                with self.subTest(anchor=anchor, count=count), self.assertRaisesRegex(ValueError, 'Review'):
+                    self.next_plan({**self.next_navigation,
+                                    name: self.next_navigation[name].replace(anchor, anchor * count)})
+        with self.assertRaisesRegex(ValueError, 'Review'):
+            self.next_plan({k: v for k, v in self.next_navigation.items() if not k.endswith('AppNavDisplay.kt')})
+        name = 'navigation/AppNavDisplay.kt'
+        with self.assertRaisesRegex(ValueError, 'Review'):
+            self.next_plan({**self.next_navigation, name: self.next_navigation[name].replace(
+                'LocalNavigationTabActive provides active', 'LocalNavigationTabActive provides true')})
 
     def test_official_kow_and_fina_keep_other_destinations_beside_the_chip_icon(self):
         java = 'manager/app/src/main/java/example/manager'

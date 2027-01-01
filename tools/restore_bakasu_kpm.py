@@ -28,7 +28,11 @@ MAX_PATCH = 16 * 1024 * 1024
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 REF = re.compile(r'[0-9a-f]{40}\Z')
 NATIVE_BUILD_INPUTS = {
-    'kernel/Makefile': ('0f3e28f59311db0c8383600f0294cec5b8e4d6cc0fb229b5723b9ff539e08992',),
+    'kernel/Makefile': (
+        '0f3e28f59311db0c8383600f0294cec5b8e4d6cc0fb229b5723b9ff539e08992',
+        # 522c7c3b selects MO= by kernel release (6.13+) with the same build outputs.
+        'cb1c1581a926fe510cf36a3e6879a18b15dda71200905c9f877e673a63dcf608',
+    ),
     'kernel/tools/check_symbol.c': ('e1498452044010e383dd5a4d16993576337d28f91769b829ec416e76e22bfdc2',),
     'kernel/tools/code_generation/code_generation.mk': ('7216cdc24d5c6c5196ac53587ce79981d1ddc18f0d8d5c2e609b4cbd54b3871f',),
     'kernel/tools/code_generation/syscall_no/syscall_no.mk': ('5d65354bc6cc01fdb4c288ef69b5365e1b98cfe7619a8c942cbde99a3253b894',),

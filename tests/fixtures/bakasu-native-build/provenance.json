@@ -27,6 +27,12 @@
       "file": "kernel/tools/code_generation/preinit_runner/preinit_runner.mk",
       "fixture": "preinit_runner-7752a11d.mk.hex",
       "sha256": "86be6735175758bafd98f176a483cde7c0e8952e7cd00b0f1e982c1770812ed6"
+    },
+    {
+      "commit": "522c7c3bc60ac24bcd32780e68c1625d76514e89",
+      "file": "kernel/Makefile",
+      "fixture": "kernel_Makefile-522c7c3b.hex",
+      "sha256": "cb1c1581a926fe510cf36a3e6879a18b15dda71200905c9f877e673a63dcf608"
     }
   ]
 }

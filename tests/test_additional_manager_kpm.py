@@ -136,6 +136,47 @@ class AdditionalKpmTests(unittest.TestCase):
         self.assertIn('\n            GkiKpmScreenDestination -> {\n'
                       '                if (LocalNavigationTabActive.current) {', plan[name])
 
+    def test_next_activity_navigation_keeps_root_tab_order_and_active_page_guard(self):
+        nav = 'navigation/AppNavigation.kt'
+        display = 'navigation/AppNavDisplay.kt'
+        plan = self.next_plan({
+            **self.next_navigation,
+            nav: 'sealed interface AppDestination : Parcelable\n'
+                 '@Parcelize data object SuperUserScreenDestination : AppDestination\n'
+                 'private val TOP_LEVEL_DESTINATIONS = listOf(\n'
+                 '    HomeScreenDestination,\n'
+                 '    SuperUserScreenDestination,\n'
+                 '    ModuleScreenDestination,\n'
+                 '    SettingScreenDestination,\n'
+                 ')\n',
+            display: '    when (val destination = entry.destination) {\n'
+                     '        SuperUserScreenDestination -> SuperUserScreen(navigator, superUserViewModel)\n'
+                     '    }\n'
+                     '            LocalNavigationTabActive provides true,\n'
+                     '                LocalNavigationTabActive provides active,\n',
+        })
+        self.assertIn('private val TOP_LEVEL_DESTINATIONS = listOf(\n'
+                      '    HomeScreenDestination,\n    GkiKpmScreenDestination,\n'
+                      '    SuperUserScreenDestination,\n', plan[nav])
+        self.assertIn('Icons.Outlined.Memory, true),\n    SuperUser(', plan['screen/BottomBarDestination.kt'])
+        self.assertIn('        GkiKpmScreenDestination -> {\n'
+                      '            if (LocalNavigationTabActive.current) {\n'
+                      '                example.manager.ui.kpm.GkiKpmScreen()\n'
+                      '            }\n        }\n'
+                      '        SuperUserScreenDestination -> SuperUserScreen(navigator, superUserViewModel)',
+                      plan[display])
+
+    def test_next_rejects_ambiguous_tab_lists_and_unrelated_superuser_entry(self):
+        name = 'navigation/AppNavigation.kt'
+        original = self.next_navigation[name]
+        moved = original.replace('            SuperUserScreenDestination,\n', '')
+        for nav in (
+            original + 'private val TOP_LEVEL_DESTINATIONS = listOf(\n    HomeScreenDestination,\n)\n',
+            moved + 'private val other = listOf(\n    SuperUserScreenDestination,\n)\n',
+        ):
+            with self.subTest(navigation=nav), self.assertRaisesRegex(ValueError, 'Review'):
+                self.next_plan({**self.next_navigation, name: nav})
+
     def test_next_navigation3_rejects_incomplete_or_ambiguous_routes(self):
         for name, anchor in (
             ('navigation/AppNavigation.kt', '@Parcelize data object SuperUserScreenDestination : AppDestination\n'),

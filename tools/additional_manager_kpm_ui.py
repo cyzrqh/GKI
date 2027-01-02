@@ -113,14 +113,19 @@ def _fina_navigation(main: str, preview: str | None) -> tuple[str, str | None]:
 
 
 def _next_app_navigation(navigation: str, display: str, namespace: str) -> tuple[str, str]:
-    """Register the Next Navigation 3 tab in the same order as the bottom bar."""
+    """Keep Next's top-level tabs in the same order as the bottom bar."""
     def insert_before(text, marker, entry):
         match = re.search(r'(?m)^([ \t]*)' + re.escape(marker), text)
         if not match or text.count(marker) != 1:
             raise ValueError('Review changed KernelSU-Next navigation entry: ' + marker)
         return text[:match.start()] + textwrap.indent(entry, match[1]) + text[match.start():]
 
-    if ('private val topLevelDestinations = listOf(' not in navigation
+    # d5ec5efb moved Navigation 3's companion list to a file-level property
+    # for the Activity navigator. Only accept the anchor inside that list.
+    tabs = re.findall(
+        r'(?m)^[ \t]*private val (?:topLevelDestinations|TOP_LEVEL_DESTINATIONS) = listOf\(\n'
+        r'((?:[ \t]+\w+,\n)+)[ \t]*\)$', navigation)
+    if (len(tabs) != 1 or 'SuperUserScreenDestination,\n' not in tabs[0]
             or 'LocalNavigationTabActive provides active' not in display
             or 'GkiKpmScreenDestination' in navigation or 'GkiKpmScreenDestination' in display):
         raise ValueError('Review the KernelSU-Next tab navigator before adding KPM')
